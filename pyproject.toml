@@ -1,0 +1,80 @@
+[build-system]
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "isekai-overlord-bot"
+dynamic = ["version"]
+description = "Desktop visual automation and diagnostics assistant for Isekai: Waifu Overlord."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "pywin32>=306",
+  "mss>=9.0.1",
+  "opencv-python-headless>=4.10.0",
+  "numpy>=1.26.0",
+  "pillow>=10.3.0",
+  "customtkinter>=5.2.2",
+  "platformdirs>=4.2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.2.0",
+  "pytest-cov>=5.0.0",
+  "ruff>=0.6.0",
+]
+
+[project.scripts]
+isekai-bot = "isekai_bot.__main__:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "isekai_bot.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "E",
+  "F",
+  "W",
+  "I",
+  "N",
+  "B",
+  "UP",
+  "SIM",
+]
+ignore = [
+  "E501",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-v --tb=short"
+markers = [
+  "windows: tests requiring Windows OS APIs",
+  "gui: tests requiring a live Tkinter/CustomTkinter display",
+  "integration: integration tests",
+]
+
+[tool.coverage.run]
+source = ["src/isekai_bot"]
+omit = [
+  "src/isekai_bot/__main__.py",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = false

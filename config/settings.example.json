@@ -1,0 +1,35 @@
+{
+  "schema_version": 2,
+  "storage": {
+    "data_root": null,
+    "retention_enabled": true,
+    "max_saved_captures": 100,
+    "max_storage_mb": 500,
+    "retention_policy": "oldest_first",
+    "cleanup_on_startup": true,
+    "cleanup_after_save": true,
+    "auto_save_enabled": false,
+    "min_free_disk_mb": 1024
+  },
+  "window_detection": {
+    "expected_process_names": [
+      "IsekaiWaifuOverlord.exe"
+    ],
+    "expected_titles": [
+      "IsekaiWaifuOverlord",
+      "Isekai: Waifu Overlord",
+      "Isekai Waifu Overlord"
+    ],
+    "excluded_processes": [
+      "steam.exe",
+      "steamwebhelper.exe",
+      "gameoverlayui.exe"
+    ]
+  },
+  "ui": {
+    "theme": "dark",
+    "window_width": 1220,
+    "window_height": 820,
+    "max_log_lines": 400
+  }
+}
