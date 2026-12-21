@@ -1,16 +1,23 @@
 # Roadmap Oficial — Isekai Overlord Bot
 
-Apenas **R0.1.0-A** e **R0.1.0-A.1** estão implementadas. A etapa **R0.1.0-B** ainda não foi iniciada.
+As etapas **R0.1.0-A**, **R0.1.0-B** e **R0.1.0-C** foram homologadas. As etapas **R0.1.0-D.2** até **R0.1.0-Z.2 (`0.1.0rc3`)** estão implementadas, verificadas por suíte automatizada e aguardam validação manual assistida no jogo real.
 
 | Etapa | Título | Situação |
 | :--- | :--- | :--- |
-| **R0.1.0-A** | Fundação arquitetural e identificação do jogo | Concluída (GO CONDICIONAL) |
-| **R0.1.0-A.1** | Hardening arquitetural, identificação canônica, armazenamento e auditoria | Concluída (auditada externamente) |
-| **R0.1.0-A.2** | Lapidação final da segurança de armazenamento (locks, SHA-256, colisões, rollback) | **Implementada (aguardando validação manual)** |
-| **R0.1.0-B** | Captura, calibração e mapeamento visual | Planejada |
-| **R0.1.0-C** | Reconhecimento de botões, raridades e indicadores | Planejada |
-| **R0.1.0-D** | Automação do menu Auto e seleção de martelos | Planejada |
-| **R0.1.0-E** | Gerenciamento de equipamentos | Planejada |
-| **R0.1.0-F** | Interface operacional definitiva | Planejada |
-| **R0.1.0-G** | Testes integrados e estabilização | Planejada |
-| **R0.1.0-H** | Empacotamento e distribuição Windows | Planejada |
+| **R0.1.0-A** | Fundação arquitetural e identificação do jogo | Homologada (GO) |
+| **R0.1.0-A.1** | Hardening arquitetural, identificação canônica, armazenamento e auditoria | Homologada (GO) |
+| **R0.1.0-A.2** | Lapidação final da segurança de armazenamento (locks, SHA-256, colisões, rollback) | Homologada pelo usuário (10/10 validações manuais, GO) |
+| **R0.1.0-B** | Captura, calibração e mapeamento visual | Concluída (GO CONDICIONAL — 21/24 cenários manuais aprovados) |
+| **R0.1.0-B.1** | Lapidação funcional e integridade da calibração visual | Concluída (GO CONDICIONAL — 17/19 cenários manuais aprovados) |
+| **R0.1.0-B.2** | Finalização da calibração, referências independentes e UI/UX responsiva | Homologada pelo usuário (GO com ressalvas tratadas na R0.1.0-C) |
+| **R0.1.0-C** | Motor de reconhecimento visual e inteligência operacional (Dry-Run) | Homologada pelo usuário (com ressalvas tratadas na R0.1.0-D) |
+| **R0.1.0-D** | Automação do menu Auto, raridade, martelos e início controlado | Concluída (revisada na R0.1.0-D.1) |
+| **R0.1.0-D.1** | Correções operacionais (`WAITING_FOR_GAME_FOCUS`, `ClickValidator`) e liberação do 1º clique real | Concluída (evoluída para R0.1.0-D.2) |
+| **R0.1.0-D.2** | Primeira forja autônoma, seletor de martelos e UX simplificada em PT-BR | Implementada (aguardando validação manual) |
+| **R0.1.0-E .. H** | Gerenciamento de equipamentos, UI operacional definitiva, testes E2E e spec PyInstaller | Implementada (aguardando validação manual) |
+| **R0.1.0-I .. P** | Assistente guiado, replay offline, ciclo contínuo e histórico atômico | Implementada (aguardando validação manual) |
+| **R0.1.0-Q .. Z** | Estabilidade, segurança negativa, guia do usuário e RC1 | Implementada e auditada |
+| **R0.1.0-Z.1** | Correções da auditoria RC1 (assistente, dígitos OpenCV, ciclo, pós-condições) | Implementada e auditada |
+| **R0.1.0-Z.2** | Orçamento total de martelos, deduplicação entre telas, Replay Offline UI, sincronização do assistente e validações finais (`0.1.0rc3`) | Implementada e auditada |
+| **R0.1.0-Z.3** | Estabilização final: validação estrita de limites, reserva de orçamento, restrição do legado e consistência em 2 capturas (`0.1.0rc4`) | Implementada e auditada |
+| **R0.1.0-Z.4** | Desbloqueio operacional: promoção do teste Auto, prontidão objetiva, bloqueio definitivo do caminho legado e roteiro simplificado (`0.1.0rc5`) | **Implementada (pronta para homologação manual do MVP)** |

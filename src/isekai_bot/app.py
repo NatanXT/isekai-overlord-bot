@@ -8,6 +8,7 @@ import queue
 from collections.abc import Callable
 
 from isekai_bot import APP_NAME, RELEASE_ID, __version__
+from isekai_bot.automation.session_history import SessionHistoryStore
 from isekai_bot.core.config import ConfigManager
 from isekai_bot.core.logger import LogRecordEntry, configure_logging
 from isekai_bot.core.paths import (
@@ -20,10 +21,20 @@ from isekai_bot.core.state import StateManager
 from isekai_bot.platform.windows.dpi import configure_dpi_awareness
 from isekai_bot.platform.windows.window_manager import WindowManager
 from isekai_bot.safety.execution_guard import ExecutionGuard
+from isekai_bot.ui.controllers.automation_controller import AutomationController
+from isekai_bot.ui.controllers.calibration_controller import CalibrationController
 from isekai_bot.ui.controllers.diagnostics_controller import DiagnosticsController
+from isekai_bot.ui.controllers.recognition_controller import RecognitionController
 from isekai_bot.ui.main_window import MainWindow
 from isekai_bot.ui.theme.theme_manager import ThemeManager
+from isekai_bot.vision.calibration.calibration_service import CalibrationService
 from isekai_bot.vision.capture_storage import CaptureStorageManager
+from isekai_bot.vision.recognition import (
+    ColorAnalyzer,
+    DecisionEngine,
+    GameStateDetector,
+    RecognitionService,
+)
 from isekai_bot.vision.screen_capture import ScreenCaptureService
 
 
@@ -73,16 +84,53 @@ def run_app() -> int:
         logger.info("Retenção na inicialização: %s", cleanup_res.summary)
 
     ui_queue: queue.Queue[Callable[[], None]] = queue.Queue()
+    window_manager = WindowManager()
     controller = DiagnosticsController(
         paths=paths,
         config=config,
         config_manager=config_manager,
         state_manager=StateManager(),
-        window_manager=WindowManager(),
+        window_manager=window_manager,
         capture_service=ScreenCaptureService(),
         storage_manager=storage_manager,
         execution_guard=ExecutionGuard(),
         ui_queue=ui_queue,
+    )
+
+    calibration_service = CalibrationService(paths=paths)
+    calibration_controller = CalibrationController(
+        service=calibration_service,
+        storage_manager=storage_manager,
+        ui_queue=ui_queue,
+    )
+
+    recognition_service = RecognitionService(
+        templates_dir=paths.calibration_templates_dir,
+        catalog=calibration_service.catalog,
+        default_threshold=config.recognition.default_threshold,
+        search_margin_px=config.recognition.search_margin_px,
+    )
+    calibration_service.register_template_invalidation_listener(
+        recognition_service.cache.invalidate_template
+    )
+    state_detector = GameStateDetector(
+        recognition_service=recognition_service,
+        color_analyzer=ColorAnalyzer(),
+    )
+    recognition_controller = RecognitionController(
+        recognition_service=recognition_service,
+        state_detector=state_detector,
+        decision_engine=DecisionEngine(),
+        ui_queue=ui_queue,
+    )
+    automation_controller = AutomationController(
+        recognition_service=recognition_service,
+        state_detector=state_detector,
+        window_manager=window_manager,
+        capture_with_reason_fn=controller.capture_live_frame_with_reason,
+        get_window_fn=lambda: controller.connected_window,
+        ui_queue=ui_queue,
+        session_history=SessionHistoryStore(paths.metadata_dir),
     )
 
     theme_manager = ThemeManager(config.ui.theme)
@@ -91,6 +139,9 @@ def run_app() -> int:
         theme_manager=theme_manager,
         ui_queue=ui_queue,
         log_queue=log_queue,
+        calibration_controller=calibration_controller,
+        recognition_controller=recognition_controller,
+        automation_controller=automation_controller,
     )
     window.mainloop()
     return 0

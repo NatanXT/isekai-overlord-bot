@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 MANIFEST_FILENAME = "captures_manifest.json"
 MANIFEST_SCHEMA_VERSION = 1
 STORAGE_LOCK_FILENAME = ".storage.lock"
+OWNED_TEMPS_FILENAME = ".bot_owned_temps.json"
 TEMP_PREFIX = ".isekai_cap_"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 DEFAULT_TEMP_MIN_AGE_SEC = 300.0
@@ -381,20 +382,41 @@ class CaptureStorageManager:
         except OSError:
             return False
 
+    def _load_owned_temps_unlocked(self) -> set[str]:
+        reg_path = self._paths.metadata_dir / OWNED_TEMPS_FILENAME
+        if not reg_path.exists():
+            return set()
+        try:
+            data = json.loads(reg_path.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return {str(x) for x in data if isinstance(x, str)}
+        except (OSError, json.JSONDecodeError):
+            return set()
+        return set()
+
+    def _save_owned_temps_unlocked(self, names: set[str]) -> None:
+        reg_path = self._paths.metadata_dir / OWNED_TEMPS_FILENAME
+        with contextlib.suppress(OSError):
+            reg_path.write_text(json.dumps(sorted(names), indent=2), encoding="utf-8")
+
     def clean_stale_temp_files(self, min_age_sec: float = DEFAULT_TEMP_MIN_AGE_SEC) -> int:
-        """Remove abandoned bot temporary files in temp/ respecting age, lock, and ownership."""
+        """Remove abandoned bot-owned temporary files in temp/ respecting registry, age, and lock."""
         if not self._paths.temp_dir.exists() or has_reparse_ancestor(self._paths.temp_dir):
             return 0
 
         removed = 0
         now = time.time()
         with self._storage_lock():
+            owned_names = self._load_owned_temps_unlocked()
+            remaining_owned = set(owned_names)
             for item in self._paths.temp_dir.iterdir():
                 if (
                     not item.is_file()
                     or not item.name.startswith(TEMP_PREFIX)
                     or not item.name.endswith(".tmp")
                 ):
+                    continue
+                if item.name not in owned_names:
                     continue
                 if is_reparse_or_symlink(item):
                     continue
@@ -411,7 +433,10 @@ class CaptureStorageManager:
                     continue
                 with contextlib.suppress(OSError):
                     item.unlink()
+                    remaining_owned.discard(item.name)
                     removed += 1
+            if remaining_owned != owned_names:
+                self._save_owned_temps_unlocked(remaining_owned)
         return removed
 
     def list_captures(self) -> list[ManagedCaptureEntry]:
@@ -466,6 +491,9 @@ class CaptureStorageManager:
                 ) as tmp_file:
                     temp_path = Path(tmp_file.name)
                 self._active_temp_files.add(temp_path.resolve(strict=False))
+                owned = self._load_owned_temps_unlocked()
+                owned.add(temp_path.name)
+                self._save_owned_temps_unlocked(owned)
                 pil_image.save(temp_path, format="PNG")
                 size_bytes = temp_path.stat().st_size
 
@@ -482,6 +510,9 @@ class CaptureStorageManager:
 
                 sha256 = _sha256_file(temp_path)
                 os.replace(temp_path, target_path)
+                owned_after = self._load_owned_temps_unlocked()
+                owned_after.discard(temp_path.name)
+                self._save_owned_temps_unlocked(owned_after)
                 self._active_temp_files.discard(temp_path.resolve(strict=False))
                 temp_path = None
             finally:
@@ -490,6 +521,10 @@ class CaptureStorageManager:
                     if temp_path.exists():
                         with contextlib.suppress(OSError):
                             temp_path.unlink(missing_ok=True)
+                    owned_fin = self._load_owned_temps_unlocked()
+                    if temp_path.name in owned_fin:
+                        owned_fin.discard(temp_path.name)
+                        self._save_owned_temps_unlocked(owned_fin)
 
             entry = ManagedCaptureEntry(
                 capture_id=uuid.uuid4().hex[:12],
@@ -536,6 +571,49 @@ class CaptureStorageManager:
                 return (alt_name, alt_path)
             counter += 1
 
+    @staticmethod
+    def _atomic_move_no_overwrite(src: Path, dst: Path) -> None:
+        """Move src to dst without overwriting an existing destination."""
+        try:
+            os.link(src, dst)
+            src.unlink()
+            return
+        except FileExistsError:
+            raise
+        except OSError:
+            if sys.platform == "win32":
+                import ctypes
+
+                if ctypes.windll.kernel32.MoveFileW(str(src), str(dst)):
+                    return
+                err = ctypes.GetLastError()
+                if err in (80, 183):  # ERROR_FILE_EXISTS / ERROR_ALREADY_EXISTS
+                    raise FileExistsError(f"Destino já existe: {dst}") from None
+                raise ctypes.WinError(err) from None
+            if dst.exists():
+                raise FileExistsError(f"Destino já existe: {dst}") from None
+            os.replace(src, dst)
+
+    @classmethod
+    def _move_without_overwrite(cls, src: Path, dst_dir: Path, filename: str) -> tuple[str, Path]:
+        """Move src into dst_dir so existing files are never overwritten."""
+        for attempt in range(50):
+            if attempt == 0:
+                cand_name = filename
+            else:
+                stem = Path(filename).stem
+                suffix = Path(filename).suffix
+                cand_name = f"{stem}_alt_{attempt:02d}{suffix}"
+            dst = dst_dir / cand_name
+            if dst.exists() or is_reparse_or_symlink(dst):
+                continue
+            try:
+                cls._atomic_move_no_overwrite(src, dst)
+                return (cand_name, dst)
+            except FileExistsError:
+                continue
+        raise StorageError(f"Não foi possível encontrar nome livre em {dst_dir} para '{filename}'.")
+
     def _move_capture_with_rollback(
         self,
         entries: list[ManagedCaptureEntry],
@@ -551,14 +629,12 @@ class CaptureStorageManager:
                 f"Operação recusada para '{entry.filename}': {reason} Arquivo preservado."
             )
 
-        dst_filename, dst = self._resolve_non_colliding_dest(dst_dir, entry.filename)
-        self._validate_managed_target(dst, dst_dir)
+        dst_filename, dst = self._move_without_overwrite(src, dst_dir, entry.filename)
 
         old_filename = entry.filename
         old_rel = entry.rel_path
         old_protected = entry.protected
 
-        os.replace(src, dst)
         try:
             entry.filename = dst_filename
             entry.protected = target_protected
@@ -570,9 +646,25 @@ class CaptureStorageManager:
             entry.filename = old_filename
             entry.rel_path = old_rel
             entry.protected = old_protected
-            with contextlib.suppress(OSError):
-                if dst.exists() and not src.exists():
-                    os.replace(dst, src)
+            rollback_error: Exception | None = None
+            if dst.exists() and not src.exists():
+                try:
+                    self._atomic_move_no_overwrite(dst, src)
+                except Exception as rb_exc:
+                    rollback_error = rb_exc
+            if rollback_error is not None:
+                logger.critical(
+                    "Falha ao salvar manifesto (%s) E falha no rollback de '%s' -> '%s' (%s). Arquivo preservado em '%s'.",
+                    exc,
+                    dst,
+                    src,
+                    rollback_error,
+                    dst,
+                )
+                raise StorageError(
+                    f"Falha ao atualizar manifesto ({exc}) e falha ao reverter movimentação ({rollback_error}). "
+                    f"Arquivo preservado em '{dst}'."
+                ) from exc
             raise StorageError(
                 f"Falha ao atualizar manifesto após movimentação; operação revertida: {exc}"
             ) from exc

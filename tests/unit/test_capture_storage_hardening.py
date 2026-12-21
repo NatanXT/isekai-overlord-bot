@@ -225,9 +225,16 @@ def test_clean_stale_temp_files_respects_active_age_and_ownership(tmp_path: Path
 
     abandoned_png_tmp = paths.temp_dir / ".isekai_cap_old.tmp"
     abandoned_png_tmp.write_bytes(PNG_MAGIC + b"old")
+    mgr._save_owned_temps_unlocked({abandoned_png_tmp.name})
+
+    # External file with identical bot prefix, .tmp suffix, PNG magic, and old mtime must be preserved
+    unregistered_png_tmp = paths.temp_dir / ".isekai_cap_external_like.tmp"
+    unregistered_png_tmp.write_bytes(PNG_MAGIC + b"ext")
+
     old_time = time.time() - 600
     os.utime(abandoned_png_tmp, (old_time, old_time))
     os.utime(external_prefix_tmp, (old_time, old_time))
+    os.utime(unregistered_png_tmp, (old_time, old_time))
 
     removed = mgr.clean_stale_temp_files(min_age_sec=300.0)
     assert removed == 1
@@ -235,3 +242,50 @@ def test_clean_stale_temp_files_respects_active_age_and_ownership(tmp_path: Path
     assert active_tmp.exists()
     assert recent_tmp.exists()
     assert external_prefix_tmp.exists()
+    assert unregistered_png_tmp.exists()
+
+
+def test_same_size_sha256_mismatch_blocks_protect_and_delete(tmp_path: Path) -> None:
+    mgr, paths = _setup_mgr(tmp_path, max_captures=1)
+    e1, _ = mgr.save_capture(_make_capture(1))
+    target = paths.captures_dir / e1.filename
+    original_bytes = target.read_bytes()
+    # Flip first byte while preserving exact byte length
+    tampered = bytes([original_bytes[0] ^ 0xFF]) + original_bytes[1:]
+    assert len(tampered) == len(original_bytes)
+    target.write_bytes(tampered)
+
+    with pytest.raises(StorageError, match="SHA-256 divergente"):
+        mgr.protect_capture(e1.capture_id)
+    assert target.read_bytes() == tampered
+
+
+def test_failed_rollback_reports_real_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mgr, _ = _setup_mgr(tmp_path)
+    e1, _ = mgr.save_capture(_make_capture(1))
+
+    def _fail_save(_entries: object) -> None:
+        raise StorageError("Manifest error")
+
+    def _fail_link(*_args: object, **_kwargs: object) -> None:
+        raise OSError("Simulated rollback link failure")
+
+    monkeypatch.setattr(mgr, "_save_manifest_unlocked", _fail_save)
+    orig_move = CaptureStorageManager._atomic_move_no_overwrite
+    call_count = {"n": 0}
+
+    def _move_once(src: Path, dst: Path) -> None:
+        call_count["n"] += 1
+        if call_count["n"] == 1:
+            orig_move(src, dst)
+        else:
+            _fail_link()
+
+    monkeypatch.setattr(
+        CaptureStorageManager, "_atomic_move_no_overwrite", staticmethod(_move_once)
+    )
+
+    with pytest.raises(StorageError, match="falha ao reverter movimentação"):
+        mgr.protect_capture(e1.capture_id)

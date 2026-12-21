@@ -56,6 +56,16 @@ class WindowDetectionSettings:
 
 
 @dataclass(slots=True)
+class RecognitionSettings:
+    """Visual recognition and dry-run monitoring settings."""
+
+    default_threshold: float = 0.80
+    search_margin_px: int = 32
+    monitor_interval_ms: int = 1000
+    diagnostic_wide_search: bool = False
+
+
+@dataclass(slots=True)
 class UiSettings:
     """Interface-related user preferences."""
 
@@ -72,6 +82,7 @@ class AppConfig:
     schema_version: int = SCHEMA_VERSION
     storage: StorageSettings = field(default_factory=StorageSettings)
     window_detection: WindowDetectionSettings = field(default_factory=WindowDetectionSettings)
+    recognition: RecognitionSettings = field(default_factory=RecognitionSettings)
     ui: UiSettings = field(default_factory=UiSettings)
 
     @classmethod
@@ -150,6 +161,7 @@ class ConfigManager:
         win_raw = (
             data.get("window_detection") if isinstance(data.get("window_detection"), dict) else {}
         )
+        rec_raw = data.get("recognition") if isinstance(data.get("recognition"), dict) else {}
         ui_raw = data.get("ui") if isinstance(data.get("ui"), dict) else {}
 
         data_root_val = storage_raw.get("data_root")
@@ -206,6 +218,26 @@ class ConfigManager:
                 excluded_processes=_coerce_str_list(
                     win_raw.get("excluded_processes"),
                     default_cfg.window_detection.excluded_processes,
+                ),
+            ),
+            recognition=RecognitionSettings(
+                default_threshold=float(rec_raw.get("default_threshold", 0.80))
+                if isinstance(rec_raw.get("default_threshold"), (int, float))
+                and 0.40 <= float(rec_raw.get("default_threshold")) <= 0.99
+                else default_cfg.recognition.default_threshold,
+                search_margin_px=_coerce_int(
+                    rec_raw.get("search_margin_px"),
+                    default_cfg.recognition.search_margin_px,
+                    minimum=0,
+                ),
+                monitor_interval_ms=_coerce_int(
+                    rec_raw.get("monitor_interval_ms"),
+                    default_cfg.recognition.monitor_interval_ms,
+                    minimum=500,
+                ),
+                diagnostic_wide_search=_coerce_bool(
+                    rec_raw.get("diagnostic_wide_search"),
+                    default_cfg.recognition.diagnostic_wide_search,
                 ),
             ),
             ui=UiSettings(

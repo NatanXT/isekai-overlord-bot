@@ -15,7 +15,9 @@ from pathlib import Path
 from isekai_bot import RELEASE_ID
 from isekai_bot.core.config import AppConfig, ConfigManager, StorageSettings
 from isekai_bot.core.exceptions import (
+    CaptureError,
     IsekaiBotError,
+    SafetyGuardError,
     WindowIdentityMismatchError,
     WindowMinimizedError,
     WindowUnavailableError,
@@ -456,6 +458,47 @@ class DiagnosticsController:
         self._active_capture_future = self._executor.submit(
             self._run_capture, identity, gen, sess_id
         )
+
+    def capture_live_frame_with_reason(self) -> tuple[object | None, str | None, str]:
+        """Validate guard/identity, capture client area via ScreenCaptureService, and return (bgr, error, session_id)."""
+        with self._session_lock:
+            if self._closing:
+                return (None, "Controlador em encerramento.", "")
+            if self._connected_identity is None or self.state != AppState.CONNECTED:
+                return (None, "Nenhuma janela conectada para captura.", "")
+            identity = self._connected_identity
+            connected_win = self._connected_window
+            gen = self._session_generation
+            sess_id = self._session_id or ""
+
+        try:
+            self._execution_guard.assert_capture_allowed(
+                app_state=self.state,
+                window=connected_win,
+                expected_identity=identity,
+            )
+            result = self._capture_service.capture_window(self._window_manager, identity)
+            if not self._is_session_current(gen, sess_id):
+                return (None, "Captura descartada: sessão alterada durante a captura.", "")
+            if result.is_success and result.image_bgr is not None:
+                return (result.image_bgr, None, sess_id)
+            return (None, result.error_message or "Falha ao capturar área cliente.", sess_id)
+        except WindowMinimizedError as exc:
+            return (None, str(exc), sess_id)
+        except (WindowUnavailableError, WindowIdentityMismatchError) as exc:
+            if self._is_session_current(gen, sess_id):
+                self._invalidate_connection(str(exc), gen, sess_id)
+            return (None, str(exc), sess_id)
+        except (SafetyGuardError, CaptureError) as exc:
+            return (None, str(exc), sess_id)
+        except Exception as exc:
+            logger.debug("Captura ao vivo falhou: %s", exc)
+            return (None, f"Erro inesperado na captura ao vivo: {exc}", sess_id)
+
+    def capture_live_frame_bgr(self) -> object | None:
+        """Capture and return a BGR frame from the currently connected window, or None."""
+        bgr, _err, _sid = self.capture_live_frame_with_reason()
+        return bgr
 
     def _run_capture(self, identity: WindowIdentity, gen: int, sess_id: str | None) -> None:
         try:

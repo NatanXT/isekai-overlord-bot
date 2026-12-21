@@ -26,6 +26,10 @@ DATA_SUBDIRECTORIES: tuple[str, ...] = (
     "review",
     "temp",
     "metadata",
+    "calibration",
+    "calibration/profiles",
+    "calibration/templates",
+    "calibration/references",
 )
 
 
@@ -42,6 +46,10 @@ class AppPaths:
     review_dir: Path
     temp_dir: Path
     metadata_dir: Path
+    calibration_dir: Path
+    calibration_profiles_dir: Path
+    calibration_templates_dir: Path
+    calibration_references_dir: Path
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +225,7 @@ def resolve_app_paths(
         if data_root is not None and str(data_root).strip()
         else resolved_bootstrap
     )
+    calibration_dir = resolved_data_root / "calibration"
     return AppPaths(
         bootstrap_dir=resolved_bootstrap,
         config_file=resolved_bootstrap / "settings.json",
@@ -227,6 +236,10 @@ def resolve_app_paths(
         review_dir=resolved_data_root / "review",
         temp_dir=resolved_data_root / "temp",
         metadata_dir=resolved_data_root / "metadata",
+        calibration_dir=calibration_dir,
+        calibration_profiles_dir=calibration_dir / "profiles",
+        calibration_templates_dir=calibration_dir / "templates",
+        calibration_references_dir=calibration_dir / "references",
     )
 
 
@@ -241,6 +254,10 @@ def ensure_directories(paths: AppPaths, write_marker: bool = True) -> None:
         paths.review_dir,
         paths.temp_dir,
         paths.metadata_dir,
+        paths.calibration_dir,
+        paths.calibration_profiles_dir,
+        paths.calibration_templates_dir,
+        paths.calibration_references_dir,
     ):
         directory.mkdir(parents=True, exist_ok=True)
 

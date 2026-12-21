@@ -10,7 +10,7 @@ import sys
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, messagebox
+from tkinter import filedialog
 
 import customtkinter as ctk
 
@@ -23,13 +23,21 @@ from isekai_bot.platform.windows.window_models import WindowCandidate, WindowInf
 from isekai_bot.review.exporter import ExportReviewResult
 from isekai_bot.ui.components import (
     ActionButton,
+    AutomationPanel,
+    CalibrationPanel,
     CapturePreview,
+    CustomConfirmDialog,
     DiagnosticField,
     LogPanel,
+    RecognitionPanel,
     SectionCard,
     StatusIndicator,
+    ToastManager,
 )
+from isekai_bot.ui.controllers.automation_controller import AutomationController
+from isekai_bot.ui.controllers.calibration_controller import CalibrationController
 from isekai_bot.ui.controllers.diagnostics_controller import DiagnosticsController, UiCallbacks
+from isekai_bot.ui.controllers.recognition_controller import RecognitionController
 from isekai_bot.ui.theme.theme_manager import ThemeManager
 from isekai_bot.vision.capture_storage import (
     CleanupResult,
@@ -58,9 +66,15 @@ class MainWindow(ctk.CTk):
         theme_manager: ThemeManager,
         ui_queue: queue.Queue[Callable[[], None]],
         log_queue: queue.Queue[LogRecordEntry],
+        calibration_controller: CalibrationController | None = None,
+        recognition_controller: RecognitionController | None = None,
+        automation_controller: AutomationController | None = None,
     ) -> None:
         super().__init__()
         self._controller = controller
+        self._calibration_controller = calibration_controller
+        self._recognition_controller = recognition_controller
+        self._automation_controller = automation_controller
         self._theme_manager = theme_manager
         self._tokens = theme_manager.tokens
         self._ui_queue = ui_queue
@@ -125,19 +139,27 @@ class MainWindow(ctk.CTk):
             segmented_button_unselected_color=t.surface,
             segmented_button_unselected_hover_color=t.surface_elevated,
             text_color=t.text_primary,
+            command=self._on_tab_changed,
         )
-        self._tabs.grid(row=1, column=0, sticky="nsew", padx=t.pad_lg, pady=(t.pad_sm, t.pad_xs))
+        self._tabs.grid(row=1, column=0, sticky="nsew", padx=t.pad_md, pady=(t.pad_xs, t.pad_xs))
 
         tab_diag = self._tabs.add("Diagnóstico")
+        tab_cal = self._tabs.add("Calibração visual")
+        tab_rec = self._tabs.add("Reconhecimento visual")
+        tab_auto = self._tabs.add("Automação")
         tab_storage = self._tabs.add("Armazenamento")
         tab_audit = self._tabs.add("Auditoria")
 
         self._build_diagnostics_tab(tab_diag, t)
+        self._build_calibration_tab(tab_cal, t)
+        self._build_recognition_tab(tab_rec, t)
+        self._build_automation_tab(tab_auto, t)
         self._build_storage_tab(tab_storage, t)
         self._build_audit_tab(tab_audit, t)
 
         self._build_logs_section(t)
         self._build_footer(t)
+        self._toasts = ToastManager(self, t)
 
     def _build_header(self, t) -> None:
         header = ctk.CTkFrame(
@@ -383,13 +405,135 @@ class MainWindow(ctk.CTk):
         )
         self._cap_notice_label.grid(row=3, column=0, sticky="ew", pady=(t.pad_xs, 0))
 
+    def _build_calibration_tab(self, parent: ctk.CTkFrame, t) -> None:
+        parent.grid_columnconfigure(0, weight=1)
+        parent.grid_rowconfigure(0, weight=1)
+        if self._calibration_controller is None:
+            return
+        self._calibration_panel = CalibrationPanel(
+            parent,
+            tokens=t,
+            controller=self._calibration_controller,
+            notify_toast=lambda msg, lvl: self._toasts.show(msg, lvl),
+            get_connected_window=lambda: self._controller.connected_window,
+            on_capture_from_game=lambda: self._calibration_controller.capture_from_game_async(
+                window_manager=self._controller._window_manager,
+                expected_identity=self._controller._connected_identity,
+                capture_service=self._controller._capture_service,
+                execution_guard=self._controller._execution_guard,
+                app_state=self._controller.state,
+            ),
+            list_managed_captures=lambda: self._controller._storage_manager.list_captures(),
+            resolve_capture_path=lambda entry: (
+                (
+                    self._controller._storage_manager.paths.protected_dir
+                    if entry.protected
+                    else self._controller._storage_manager.paths.captures_dir
+                )
+                / entry.filename
+            ),
+            get_desired_rarity_id=lambda: (
+                self._automation_panel.get_desired_rarity_id()
+                if hasattr(self, "_automation_panel")
+                else None
+            ),
+            get_equipment_policy=lambda: (
+                self._automation_panel.get_equipment_policy()
+                if hasattr(self, "_automation_panel")
+                else None
+            ),
+            on_return_to_automation=lambda: (
+                self._tabs.set("Automação") if hasattr(self, "_tabs") else None
+            ),
+        )
+        self._calibration_panel.grid(row=0, column=0, sticky="nsew")
+
+    def _build_recognition_tab(self, parent: ctk.CTkFrame, t) -> None:
+        parent.grid_columnconfigure(0, weight=1)
+        parent.grid_rowconfigure(0, weight=1)
+        if self._recognition_controller is None or self._calibration_controller is None:
+            ctk.CTkLabel(
+                parent,
+                text="Motor de reconhecimento visual indisponível.",
+                text_color=t.text_secondary,
+            ).grid(row=0, column=0, padx=t.pad_lg, pady=t.pad_lg)
+            return
+
+        self._recognition_panel = RecognitionPanel(
+            parent,
+            tokens=t,
+            controller=self._recognition_controller,
+            calibration_service=self._calibration_controller.service,
+            get_active_profile=lambda: self._calibration_controller.active_profile,
+            get_connected_window=lambda: self._controller.connected_window,
+            capture_live_bgr=self._controller.capture_live_frame_bgr,
+            capture_live_with_reason=self._controller.capture_live_frame_with_reason,
+            get_session_id=lambda: (
+                self._controller.connected_window.identity.session_id
+                if self._controller.connected_window is not None
+                else ""
+            ),
+            on_toast=lambda m, lvl: self._toasts.show(m, lvl),
+            on_rarity_synced=lambda lbl: (
+                self._automation_panel.set_selected_rarity_label(lbl)
+                if hasattr(self, "_automation_panel")
+                else None
+            ),
+        )
+        self._recognition_panel.grid(row=0, column=0, sticky="nsew")
+
+    def _build_automation_tab(self, parent: ctk.CTkFrame, t) -> None:
+        parent.grid_columnconfigure(0, weight=1)
+        parent.grid_rowconfigure(0, weight=1)
+        if self._automation_controller is None or self._calibration_controller is None:
+            ctk.CTkLabel(
+                parent,
+                text="Motor de automação indisponível.",
+                text_color=t.text_secondary,
+            ).grid(row=0, column=0, padx=t.pad_lg, pady=t.pad_lg)
+            return
+
+        self._automation_panel = AutomationPanel(
+            parent,
+            tokens=t,
+            controller=self._automation_controller,
+            get_active_profile=lambda: self._calibration_controller.active_profile,
+            get_connected_window=lambda: self._controller.connected_window,
+            stop_monitoring_if_active=lambda: (
+                self._recognition_controller.stop_monitoring(
+                    "Monitoramento pausado pela automação."
+                )
+                if self._recognition_controller is not None
+                else None
+            ),
+            on_toast=lambda m, lvl: self._toasts.show(m, lvl),
+            on_detect_and_connect=self._controller.detect_game_async,
+            on_rarity_synced=lambda lbl: (
+                self._recognition_panel.set_selected_rarity_label(lbl)
+                if hasattr(self, "_recognition_panel")
+                else None
+            ),
+            on_open_calibration=lambda: (
+                self._tabs.set("Calibração visual") if hasattr(self, "_tabs") else None
+            ),
+        )
+        self._automation_panel.grid(row=0, column=0, sticky="nsew")
+
     def _build_storage_tab(self, parent: ctk.CTkFrame, t) -> None:
         parent.grid_columnconfigure((0, 1), weight=1)
-        parent.grid_rowconfigure(1, weight=1)
+        parent.grid_rowconfigure(0, weight=1)
+
+        left_scroll = ctk.CTkScrollableFrame(parent, fg_color="transparent")
+        left_scroll.grid(row=0, column=0, sticky="nsew", padx=(0, t.pad_sm), pady=t.pad_xs)
+        left_scroll.grid_columnconfigure(0, weight=1)
+
+        right_scroll = ctk.CTkScrollableFrame(parent, fg_color="transparent")
+        right_scroll.grid(row=0, column=1, sticky="nsew", padx=(t.pad_sm, 0), pady=t.pad_xs)
+        right_scroll.grid_columnconfigure(0, weight=1)
 
         # Directory & Indicators card
-        dir_card = SectionCard(parent, "Gerenciamento de armazenamento", t)
-        dir_card.grid(row=0, column=0, sticky="nsew", padx=(0, t.pad_sm), pady=t.pad_xs)
+        dir_card = SectionCard(left_scroll, "Gerenciamento de armazenamento", t)
+        dir_card.grid(row=0, column=0, sticky="nsew")
         dir_card.body.grid_columnconfigure(0, weight=1)
 
         self._storage_root_label = ctk.CTkLabel(
@@ -462,8 +606,8 @@ class MainWindow(ctk.CTk):
         self._storage_msg_label.grid(row=12, column=0, sticky="ew", pady=(t.pad_xs, 0))
 
         # Retention settings & Protected captures card
-        cfg_card = SectionCard(parent, "Política de retenção e capturas protegidas", t)
-        cfg_card.grid(row=0, column=1, sticky="nsew", padx=(t.pad_sm, 0), pady=t.pad_xs)
+        cfg_card = SectionCard(right_scroll, "Política de retenção e capturas protegidas", t)
+        cfg_card.grid(row=0, column=0, sticky="nsew")
         cfg_card.body.grid_columnconfigure(1, weight=1)
 
         s = self._controller.config.storage
@@ -655,18 +799,32 @@ class MainWindow(ctk.CTk):
         self._audit_status_label.grid(row=7, column=0, sticky="ew", pady=(t.pad_md, 0))
 
     def _build_logs_section(self, t) -> None:
-        logs_card = SectionCard(self, "Logs de execução", t)
-        logs_card.grid(row=2, column=0, sticky="nsew", padx=t.pad_lg, pady=(0, t.pad_xs))
-        logs_card.body.grid_columnconfigure(0, weight=1)
-        logs_card.body.grid_rowconfigure(0, weight=1)
-
         self._log_panel = LogPanel(
-            logs_card.body,
+            self,
             tokens=t,
             on_open_folder=lambda: self._open_folder(self._controller.paths.logs_dir),
             max_lines=self._controller.config.ui.max_log_lines,
+            on_toggle_collapse=self._on_logs_collapsed_changed,
         )
-        self._log_panel.grid(row=0, column=0, sticky="nsew")
+        self._log_panel.grid(row=2, column=0, sticky="nsew", padx=t.pad_md, pady=(0, t.pad_xs))
+
+    def _on_logs_collapsed_changed(self, collapsed: bool) -> None:
+        self.grid_rowconfigure(2, weight=0 if collapsed else 1)
+
+    def _on_tab_changed(self) -> None:
+        if self._tabs.get() in {"Calibração visual", "Reconhecimento visual", "Automação"}:
+            self._log_panel.set_collapsed(True)
+        if (
+            self._tabs.get() == "Reconhecimento visual"
+            and self._recognition_controller is not None
+            and self._calibration_controller is not None
+        ):
+            self._recognition_controller.inspect_readiness(
+                self._calibration_controller.active_profile,
+                window=self._controller.connected_window,
+            )
+        if self._tabs.get() == "Automação" and hasattr(self, "_automation_panel"):
+            self._automation_panel.refresh_readiness()
 
     def _build_footer(self, t) -> None:
         footer = ctk.CTkFrame(
@@ -739,6 +897,10 @@ class MainWindow(ctk.CTk):
         self._sync_button_states()
 
     def _on_window_updated(self, window: WindowInfo | None, is_validated_game: bool) -> None:
+        if self._calibration_controller is not None:
+            self._calibration_controller.refresh_compatibility(window)
+        if hasattr(self, "_automation_panel"):
+            self._automation_panel.refresh_readiness()
         if window is None:
             for field in self._diag_fields.values():
                 field.set_value(None)
@@ -838,17 +1000,20 @@ class MainWindow(ctk.CTk):
             return
         validation = validate_data_root_path(chosen)
         if not validation.is_valid or validation.resolved_path is None:
-            messagebox.showerror("Diretório inválido", validation.reason)
+            self._toasts.show(validation.reason, "error")
             return
 
         sub_list = "\n".join(f"  - {name}/" for name in DATA_SUBDIRECTORIES)
-        confirmed = messagebox.askyesno(
+        confirmed = CustomConfirmDialog.ask_confirm(
+            self,
+            self._tokens,
             "Confirmar alteração de diretório",
             f"Novo diretório selecionado:\n{validation.resolved_path}\n"
             f"Espaço livre: {validation.free_mb:.1f} MB\n\n"
             f"Subdiretórios gerenciados que serão criados:\n{sub_list}\n\n"
             "Os dados no diretório anterior serão preservados intactos (Opção A).\n"
             "Deseja aplicar esta alteração?",
+            confirm_label="Aplicar",
         )
         if confirmed:
             self._controller.change_data_root(validation.resolved_path)
@@ -861,7 +1026,7 @@ class MainWindow(ctk.CTk):
             if max_cap < 1 or max_mb < 1 or min_free < 64:
                 raise ValueError("Use valores positivos (reserva mínima >= 64 MB).")
         except ValueError as exc:
-            messagebox.showerror("Valores inválidos", f"Configuração inválida: {exc}")
+            self._toasts.show(f"Configuração inválida: {exc}", "error")
             return
 
         new_settings = StorageSettings(
@@ -880,16 +1045,20 @@ class MainWindow(ctk.CTk):
     def _on_clear_temporary_clicked(self) -> None:
         plan = self._controller.plan_clear_temporary()
         if plan.file_count == 0:
-            messagebox.showinfo("Limpeza manual", "Não há capturas temporárias elegíveis.")
+            self._toasts.show("Não há capturas temporárias elegíveis.", "info")
             return
         mb = plan.bytes_to_free / (1024 * 1024)
-        confirmed = messagebox.askyesno(
+        confirmed = CustomConfirmDialog.ask_confirm(
+            self,
+            self._tokens,
             "Confirmar limpeza de capturas temporárias",
             f"Arquivos elegíveis: {plan.file_count}\n"
             f"Espaço estimado a liberar: {mb:.2f} MB\n"
             f"Diretório afetado: {plan.target_directory}\n\n"
             "Capturas protegidas e arquivos externos serão preservados.\n"
             "Deseja prosseguir?",
+            destructive=True,
+            confirm_label="Limpar",
         )
         if confirmed:
             self._controller.clear_temporary_async(plan)
@@ -899,9 +1068,13 @@ class MainWindow(ctk.CTk):
         if entry is None:
             return
         if not protect:
-            confirmed = messagebox.askyesno(
+            confirmed = CustomConfirmDialog.ask_confirm(
+                self,
+                self._tokens,
                 "Remover proteção",
                 f"Ao remover a proteção de '{entry.filename}', ela voltará a participar da política de retenção FIFO.\nContinuar?",
+                destructive=False,
+                confirm_label="Remover",
             )
             if not confirmed:
                 return
@@ -1012,6 +1185,19 @@ class MainWindow(ctk.CTk):
         )
         self._footer_state.configure(text=f"{RELEASE_ID} | Estado: {state.value}")
         self._footer_message.configure(text=message)
+        if state in (AppState.DISCONNECTED, AppState.WINDOW_UNAVAILABLE, AppState.ERROR):
+            if self._recognition_controller is not None:
+                self._recognition_controller.invalidate_session(
+                    f"Sessão encerrada ou indisponível ({state.value})."
+                )
+            if self._automation_controller is not None:
+                self._automation_controller.stop(
+                    f"Workflow encerrado: sessão indisponível ({state.value})."
+                )
+            if hasattr(self, "_automation_panel"):
+                self._automation_panel.revoke_real_authorization(
+                    "Autorização real revogada por alteração da sessão."
+                )
         self._sync_button_states()
 
     def _sync_button_states(self) -> None:
@@ -1055,12 +1241,20 @@ class MainWindow(ctk.CTk):
             try:
                 entry = self._log_queue.get_nowait()
                 self._log_panel.append_entry(entry)
+                if self._log_panel.is_collapsed and entry.level in {"ERROR", "CRITICAL"}:
+                    self._toasts.show(entry.message, "error")
             except queue.Empty:
                 break
 
         self._after_id = self.after(60, self._poll_queues)
 
     def _on_close(self) -> None:
+        if (
+            self._calibration_controller is not None
+            and hasattr(self, "_calibration_panel")
+            and not self._calibration_panel._confirm_unsaved_or_save()
+        ):
+            return
         self._closing = True
         if self._after_id is not None:
             with contextlib.suppress(Exception):
@@ -1068,5 +1262,11 @@ class MainWindow(ctk.CTk):
         with contextlib.suppress(Exception):
             self._controller.persist_window_size(self.winfo_width(), self.winfo_height())
         logger.info("Encerrando %s (%s).", APP_NAME, RELEASE_ID)
+        if self._calibration_controller is not None:
+            self._calibration_controller.shutdown()
+        if self._recognition_controller is not None:
+            self._recognition_controller.shutdown()
+        if self._automation_controller is not None:
+            self._automation_controller.shutdown()
         self._controller.shutdown()
         self.destroy()

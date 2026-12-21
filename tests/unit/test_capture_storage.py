@@ -114,6 +114,7 @@ def test_corrupted_manifest_and_stale_temp_recovery(tmp_path: Path) -> None:
     mgr.manifest_path.write_text("{corrupted!", encoding="utf-8")
     stale_tmp = paths.temp_dir / ".isekai_cap_abandoned.tmp"
     stale_tmp.write_bytes(b"")
+    mgr._save_owned_temps_unlocked({stale_tmp.name})
     unknown_tmp = paths.temp_dir / "user_file.txt"
     unknown_tmp.write_text("keep", encoding="utf-8")
 

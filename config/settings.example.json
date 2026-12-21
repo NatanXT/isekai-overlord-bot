@@ -26,6 +26,12 @@
       "gameoverlayui.exe"
     ]
   },
+  "recognition": {
+    "default_threshold": 0.80,
+    "search_margin_px": 32,
+    "monitor_interval_ms": 1000,
+    "diagnostic_wide_search": false
+  },
   "ui": {
     "theme": "dark",
     "window_width": 1220,

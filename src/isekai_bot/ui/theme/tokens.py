@@ -16,7 +16,10 @@ class ThemeTokens:
     bg_secondary: str = "#161B22"
     surface: str = "#1E242E"
     surface_elevated: str = "#252C38"
+    surface_hover: str = "#2C3545"
     border: str = "#30363D"
+    divider: str = "#262C34"
+    focus_border: str = "#58A6FF"
 
     # Text
     text_primary: str = "#F0F6FC"
@@ -25,12 +28,19 @@ class ThemeTokens:
     # Semantic accents
     accent: str = "#2F81F7"
     accent_hover: str = "#58A6FF"
+    accent_pressed: str = "#1F6FEB"
     success: str = "#3FB950"
     success_hover: str = "#56D364"
     error: str = "#F85149"
     error_hover: str = "#FF7B72"
     warning: str = "#D29922"
     info: str = "#58A6FF"
+
+    # Toast surfaces
+    toast_success_bg: str = "#132A1C"
+    toast_info_bg: str = "#13233A"
+    toast_warning_bg: str = "#2D220E"
+    toast_error_bg: str = "#321618"
 
     # Disabled
     disabled_bg: str = "#21262D"
@@ -56,9 +66,9 @@ class ThemeTokens:
     font_size_small: int = 11
 
     # Dimensions
-    button_height: int = 32
-    min_window_width: int = 1040
-    min_window_height: int = 700
+    button_height: int = 30
+    min_window_width: int = 1000
+    min_window_height: int = 680
 
 
 DARK_TOKENS = ThemeTokens()

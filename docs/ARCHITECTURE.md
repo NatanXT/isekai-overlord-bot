@@ -1,12 +1,13 @@
-# Arquitetura — Isekai Overlord Bot (R0.1.0-A.1)
+# Arquitetura — Isekai Overlord Bot (R0.1.0-D.2)
 
 ## 1. Visão Geral e Camadas
 - **`core/`**: configurações (`schema_version=2` em `%LOCALAPPDATA%\IsekaiOverlordBot\settings.json` como bootstrap estável), validação segura de caminhos (`paths.py`), métricas de RAM do processo (`resources.py`), máquina de estados (`state.py`) e logging rotativo (`logger.py`).
 - **`platform/windows/`**: identificação canônica (`IsekaiWaifuOverlord.exe` como critério primário, títulos normalizados como critério secundário, rejeição explícita de navegadores/Steam/IDEs/bot), `WindowIdentity` com `process_created_at` e `session_id`, e DPI `PerMonitorV2`.
-- **`vision/`**: captura via `mss` (`screen_capture.py`) e `CaptureStorageManager` (`capture_storage.py`) com manifesto de propriedade, retenção FIFO, proteção de capturas e lock entre processos.
+- **`vision/`**: captura via `mss` (`screen_capture.py`), armazenamento seguro (`capture_storage.py`), laboratório de calibração (`vision/calibration/`) e motor de reconhecimento visual + decisão simulada (`vision/recognition/`).
 - **`review/`**: exportador estático/sanitizado de pacotes ZIP de auditoria (`exporter.py`) compartilhado entre CLI (`export-review.ps1`) e UI.
-- **`safety/`**: `ExecutionGuard` fail-closed mantendo automação de entrada desativada.
-- **`ui/`**: `MainWindow` com abas `Diagnóstico`, `Armazenamento` e `Auditoria`, e `DiagnosticsController` com `session_generation` para descarte de resultados obsoletos.
+- **`automation/`**: motor de execução de ações (`ActionExecutor`), validação pré-clique (`ClickValidator`), adaptador de entrada (`InputAdapter`/`SimulatedInputBackend`) e máquina de estados da forja (`ForgeWorkflowEngine`, `assess_forge_readiness`).
+- **`safety/`**: `ExecutionGuard` (captura), `AutomationGuard` (autorização real e bloqueio de venda/equipagem na etapa D) e `EmergencyStopController` (`F8`).
+- **`ui/`**: `MainWindow` com abas `Diagnóstico`, `Calibração visual`, `Reconhecimento visual`, `Automação`, `Armazenamento` e `Auditoria`, e controllers com descarte de resultados obsoletos.
 
 ## 2. Estrutura do Diretório de Dados (`DATA_ROOT`)
 ```text

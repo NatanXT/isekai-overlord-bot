@@ -498,3 +498,20 @@ class WindowManager:
     def get_virtual_screen_bounds(self) -> tuple[int, int, int, int]:
         """Return (left, top, width, height) of the Windows virtual desktop."""
         return self._backend.get_virtual_screen_bounds()
+
+    def is_point_in_target_window(self, screen_x: int, screen_y: int, expected_hwnd: int) -> bool:
+        """Verify that the top-level window at (screen_x, screen_y) is expected_hwnd (not occluded)."""
+        if sys.platform != "win32":
+            return True
+        try:
+            import win32con
+            import win32gui
+
+            hwnd_at_point = win32gui.WindowFromPoint((int(screen_x), int(screen_y)))
+            if not hwnd_at_point:
+                return False
+            root_hwnd = win32gui.GetAncestor(hwnd_at_point, win32con.GA_ROOT)
+            return int(root_hwnd or hwnd_at_point) == int(expected_hwnd)
+        except Exception as exc:
+            logger.debug("Falha ao verificar WindowFromPoint(%s, %s): %s", screen_x, screen_y, exc)
+            return False
