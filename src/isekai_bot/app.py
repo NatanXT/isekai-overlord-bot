@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import platform
 import queue
 from collections.abc import Callable
@@ -143,5 +144,7 @@ def run_app() -> int:
         recognition_controller=recognition_controller,
         automation_controller=automation_controller,
     )
+    if os.environ.get("ISEKAI_BOT_SMOKE_EXIT") == "1":
+        window.after(500, lambda: (controller.shutdown(), window.destroy()))
     window.mainloop()
     return 0

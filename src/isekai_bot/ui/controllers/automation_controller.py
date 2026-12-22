@@ -172,8 +172,9 @@ class AutomationController:
         custom_hammer_quantity: int | None = None,
         stabilization_delay_s: float = 0.6,
         max_attempts: int = 2,
-        focus_wait_timeout_s: float = 20.0,
+        focus_wait_timeout_s: float = 30.0,
         auto_confirm_hammers_for_test: bool = False,
+        dry_prepare_only: bool = False,
     ) -> bool:
         if self._emergency_stop.is_triggered:
             self._notify(
@@ -225,6 +226,7 @@ class AutomationController:
             hammer_strategy,
             custom_hammer_quantity,
             auto_confirm_hammers_for_test,
+            dry_prepare_only,
         )
         return True
 
@@ -245,6 +247,7 @@ class AutomationController:
         hammer_strategy: HammerStrategy,
         custom_hammer_quantity: int | None,
         auto_confirm_hammers_for_test: bool,
+        dry_prepare_only: bool = False,
     ) -> None:
         started_at = datetime.now().isoformat(timespec="seconds")
         try:
@@ -264,6 +267,7 @@ class AutomationController:
                     hammer_strategy=hammer_strategy,
                     custom_hammer_quantity=custom_hammer_quantity,
                     auto_confirm_hammers_for_test=auto_confirm_hammers_for_test,
+                    dry_prepare_only=dry_prepare_only,
                 )
             if self._session_history is not None:
                 self._session_history.append_progress(

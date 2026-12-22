@@ -2,6 +2,26 @@
 
 Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
+## [R0.1.0-Z.9] — 2026-12-22 (Release Candidate 10 — `0.1.0rc10`)
+
+### Reconhecimento Visual Adaptativo e Automação Unificada
+- **Z9-01 (`template_matcher.py`, `recognition_service.py`, `models.py`):** Implementada busca hierárquica em 4 níveis (`level1_expected` → `level2_expanded` → `level3_context` → `level4_multiscale` `[0.95, 1.05]`), preservando `calibrated_box` e bloqueando candidatos ambíguos.
+- **Z9-02 (`template_matcher.py`, `recognition_service.py`):** Adicionado `match_gray_border_masked()` para `forge.rarity_selector`, mascarando texto e cor variáveis do miolo e preservando contorno e seta de abertura.
+- **Z9-03 & Z9-07 (`game_state_detector.py`):** Lookup contextual dinâmico com expansão vertical para `equipment.sell_button` / `equipment.equip_button`, deslocamento relativo da região do indicador e classificação multi-evidência de `AUTO_FORGE_MENU` e `EQUIPMENT_COMPARISON`.
+- **Z9-04 (`forge_workflow.py`, `automation_controller.py`):** Prazo padrão de `WAITING_FOR_GAME_FOCUS` ampliado para `30.0s`, com cancelamento imediato por `F8` e estabilização pós-retorno de foco.
+- **Z9-05 (`automation_panel.py`):** Três modalidades unificadas no painel principal (**Preparar (sem consumir)**, **Iniciar forja**, **Ciclo contínuo**), com **Testar abertura do Auto** na área avançada.
+- **Z9-06 (`diagnostics_controller.py`, `main_window.py`, `detection_overlay.py`):** Adicionado `capture_preview_result()`, corrigido `_capture_automation_preview()`, implementado `DetectionOverlay.render_frame()` e distinção visual entre `calibrated_box` e `detected_box`.
+
+## [R0.1.0-Z.8] — 2026-12-22 (Release Candidate 9 — `0.1.0rc9`)
+
+### Consolidado e Corrigido (Resolução de Conflitos, Portabilidade e Recuperação Operacional)
+- **Consolidação Git e Portabilidade (`scripts/run.ps1`, `scripts/common.ps1`, `.gitignore`, `src/isekai_bot/review/`):** Resolução semântica dos conflitos entre `R0.1.0-A.3` e `R0.1.0-Z.7`; `run.ps1` consolidado como ponto de entrada único com fingerprint SHA-256, logs de bootstrap em `%LOCALAPPDATA%\IsekaiOverlordBot\logs\bootstrap.log` e restauração do pacote `isekai_bot.review` (com `collect_allowlisted_files` e inclusão de `packaging/`).
+- **Z8-01 (`guided_calibration_view.py`):** Corrigido `_on_test_recognition()` com argumentos nomeados (`frame_bgr`, `profile`, `element_id`) e verificação `res.status == RecognitionStatus.DETECTED`.
+- **Z8-02 (`main_window.py`, `automation_panel.py`):** Corrigido `_recognize_automation_preview()` com `detect_state(frame_bgr=..., profile=..., selected_rarity_element_id=...)`, snapshot thread-safe da raridade, registro/propagação de erros e descarte ao trocar raridade/desativar prévia.
+- **Z8-03 (`recognition_service.py`, `game_state_detector.py`):** Adicionado `search_region_override` e `_apply_contextual_rarity_lookup()` para confirmar raridades no seletor fechado (`forge.rarity_selector`) ou na lista aberta (`forge.rarity_options_region`) mesmo quando mudam de posição.
+- **Z8-04 (`hammer_analyzer.py`, `models.py`):** Invalidada leitura numérica parcial em `extract_quantity()` (evitando truncamento de dígitos) e separadas `availability_confidence` e `quantity_confidence`.
+- **Z8-05 e Preparação sem Consumo (`forge_workflow.py`, `automation_controller.py`, `automation_panel.py`):** Adicionado `dry_prepare_only=True` no motor real e botão **Preparar (sem consumir)** na área avançada, encerrando antes de `START_FORGE`.
+
 ## [R0.1.0-Z.7] — 2026-12-21 (Release Candidate 8 — `0.1.0rc8`)
 
 ### Simplificado e Corrigido (Recuperação Operacional e Auditoria Z.6)
@@ -168,6 +188,10 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 - `requirements.lock` (constraints geradas do ambiente real) e `.vscode/settings.json`.
 - Migração automática de configuração `schema_version` `1` -> `2` e diagnóstico real de RAM do processo (`Working Set`).
 - Protocolo permanente de entrega e auditoria em `AGENTS.md`.
+
+## [R0.1.0-A.3] — 2026-12-21 (Portabilidade e Bootstrap Automático)
+- `scripts/run.ps1` evoluído para ponto de entrada único com `scripts/common.ps1`: detecção automática de `.venv` ausente/incompleto/desatualizado via fingerprint SHA-256 (`.venv\.deps_fingerprint`), criação/reparo com Python 3.12 (64 bits), log de falhas em `%LOCALAPPDATA%\IsekaiOverlordBot\logs\bootstrap.log`, independência de diretório atual e suporte a caminhos com espaços/acentos.
+- Correção do `.gitignore` (ancoragem na raiz) e restauração de `src/isekai_bot/review/exporter.py`.
 
 ## [R0.1.0-A] — 2026-12-18
 - Fundação arquitetural inicial, identificação Win32, DPI `PerMonitorV2`, captura MSS, UI escura CustomTkinter, configurações JSON, logging rotativo, scripts PowerShell e 39 testes automatizados.

@@ -25,7 +25,7 @@ from isekai_bot.vision.recognition.models import (
     RecognitionStatus,
 )
 from isekai_bot.vision.recognition.template_cache import TemplateCache
-from isekai_bot.vision.recognition.template_matcher import TemplateMatcher
+from isekai_bot.vision.recognition.template_matcher import RawMatchOutcome, TemplateMatcher
 
 MVP_REQUIRED_ELEMENTS: tuple[str, ...] = (
     "forge.auto_button",
@@ -177,6 +177,122 @@ class RecognitionService:
         y1 = min(frame_h, ref.y + ref.height + margin_px)
         return BoundingBox(x=x0, y=y0, width=max(1, x1 - x0), height=max(1, y1 - y0))
 
+    @staticmethod
+    def _clamp_box(box: BoundingBox, frame_w: int, frame_h: int) -> BoundingBox:
+        rx0 = max(0, box.x)
+        ry0 = max(0, box.y)
+        rx1 = min(frame_w, box.x + box.width)
+        ry1 = min(frame_h, box.y + box.height)
+        return BoundingBox(x=rx0, y=ry0, width=max(1, rx1 - rx0), height=max(1, ry1 - ry0))
+
+    def _match_in_hierarchy(
+        self,
+        frame_gray: np.ndarray,
+        frame_w: int,
+        frame_h: int,
+        profile: CalibrationProfile,
+        ref: ElementReference,
+        template_gray: np.ndarray,
+        threshold: float,
+        diagnostic_wide_search: bool,
+        search_region_override: BoundingBox | None,
+        context_region: BoundingBox | None,
+        adaptive_search: bool,
+        allow_border_mask: bool,
+    ) -> tuple[BoundingBox, RawMatchOutcome, str]:
+        def _run_on(
+            reg: BoundingBox, masked: bool = False, multiscale: bool = False
+        ) -> RawMatchOutcome:
+            crop = frame_gray[reg.y : reg.y + reg.height, reg.x : reg.x + reg.width]
+            if masked:
+                return self._matcher.match_gray_border_masked(crop, template_gray, threshold)
+            if multiscale:
+                return self._matcher.match_gray_multiscale(crop, template_gray, threshold)
+            return self._matcher.match_gray(crop, template_gray, threshold)
+
+        def _is_hit(out: RawMatchOutcome) -> bool:
+            return out.valid and out.local_box is not None and out.score >= threshold
+
+        def _is_ambiguous(out: RawMatchOutcome) -> bool:
+            return out.valid and "ambígua" in out.reason.lower()
+
+        if search_region_override is not None:
+            reg = self._clamp_box(search_region_override, frame_w, frame_h)
+            out = _run_on(reg)
+            if not _is_hit(out) and not _is_ambiguous(out) and allow_border_mask:
+                masked_out = _run_on(reg, masked=True)
+                if _is_hit(masked_out) or _is_ambiguous(masked_out):
+                    return (reg, masked_out, "override_border_masked")
+            return (reg, out, "override")
+
+        # Level 1: Expected region
+        reg1 = self._resolve_search_region_for_ref(
+            frame_w, frame_h, profile, ref, diagnostic_wide_search
+        )
+        out1 = _run_on(reg1)
+        if _is_hit(out1) or _is_ambiguous(out1):
+            return (reg1, out1, "level1_expected")
+
+        if allow_border_mask:
+            out1_m = _run_on(reg1, masked=True)
+            if _is_hit(out1_m) or _is_ambiguous(out1_m):
+                return (reg1, out1_m, "level1_border_masked")
+
+        if not adaptive_search or diagnostic_wide_search:
+            return (reg1, out1, "level1_expected")
+
+        # Level 2: Controlled expanded region (+/- 160px or 3x search margin)
+        exp_margin = max(160, self._search_margin_px * 3)
+        reg2 = self._clamp_box(
+            BoundingBox(
+                x=reg1.x - exp_margin,
+                y=reg1.y - exp_margin,
+                width=reg1.width + exp_margin * 2,
+                height=reg1.height + exp_margin * 2,
+            ),
+            frame_w,
+            frame_h,
+        )
+        out2 = _run_on(reg2)
+        if _is_hit(out2) or _is_ambiguous(out2):
+            return (reg2, out2, "level2_expanded")
+        if allow_border_mask:
+            out2_m = _run_on(reg2, masked=True)
+            if _is_hit(out2_m) or _is_ambiguous(out2_m):
+                return (reg2, out2_m, "level2_border_masked")
+
+        # Level 3: Parent visual context region (if available)
+        best_reg, best_out, best_lvl = (
+            (reg2, out2, "level2_expanded")
+            if out2.score > out1.score
+            else (reg1, out1, "level1_expected")
+        )
+        if context_region is not None:
+            reg3 = self._clamp_box(context_region, frame_w, frame_h)
+            out3 = _run_on(reg3)
+            if _is_hit(out3) or _is_ambiguous(out3):
+                return (reg3, out3, "level3_context")
+            if allow_border_mask:
+                out3_m = _run_on(reg3, masked=True)
+                if _is_hit(out3_m) or _is_ambiguous(out3_m):
+                    return (reg3, out3_m, "level3_context_masked")
+            if out3.score > best_out.score:
+                best_reg, best_out, best_lvl = reg3, out3, "level3_context"
+
+        # Level 4: Bounded multiscale [0.95, 1.05] on context or expanded region
+        scale_reg = (
+            self._clamp_box(context_region, frame_w, frame_h)
+            if context_region is not None
+            else reg2
+        )
+        out4 = _run_on(scale_reg, multiscale=True)
+        if _is_hit(out4) or _is_ambiguous(out4):
+            return (scale_reg, out4, "level4_multiscale")
+        if out4.score > best_out.score:
+            return (scale_reg, out4, "level4_multiscale")
+
+        return (best_reg, best_out, best_lvl)
+
     def recognize_element(
         self,
         frame_bgr: np.ndarray,
@@ -187,6 +303,10 @@ class RecognitionService:
         threshold_override: float | None = None,
         window: WindowInfo | None = None,
         diagnostic_wide_search: bool = False,
+        search_region_override: BoundingBox | None = None,
+        context_region: BoundingBox | None = None,
+        adaptive_search: bool = True,
+        allow_border_mask: bool = False,
     ) -> ElementRecognitionResult:
         t0 = time.perf_counter()
         friendly = self._resolve_friendly_name(element_id)
@@ -299,14 +419,20 @@ class RecognitionService:
                 invalid_errors.append(str(exc))
                 continue
 
-            region = self._resolve_search_region_for_ref(
-                frame_w, frame_h, profile, ref, diagnostic_wide_search
+            region, outcome, search_level = self._match_in_hierarchy(
+                frame_gray=frame_gray,
+                frame_w=frame_w,
+                frame_h=frame_h,
+                profile=profile,
+                ref=ref,
+                template_gray=cached.gray,
+                threshold=threshold,
+                diagnostic_wide_search=diagnostic_wide_search,
+                search_region_override=search_region_override,
+                context_region=context_region,
+                adaptive_search=adaptive_search,
+                allow_border_mask=(allow_border_mask or element_id == "forge.rarity_selector"),
             )
-            crop_gray = frame_gray[
-                region.y : region.y + region.height,
-                region.x : region.x + region.width,
-            ]
-            outcome = self._matcher.match_gray(crop_gray, cached.gray, threshold)
 
             if not outcome.valid:
                 invalid_errors.append(outcome.reason)
@@ -343,6 +469,8 @@ class RecognitionService:
                 session_id=session_id,
                 frame_id=frame_id,
                 is_diagnostic_wide_search=diagnostic_wide_search,
+                calibrated_box=BoundingBox(x=ref.x, y=ref.y, width=ref.width, height=ref.height),
+                search_level=search_level,
             )
             if best_result is None or candidate.score > best_result.score:
                 best_result = candidate
@@ -397,6 +525,8 @@ class RecognitionService:
                     session_id=session_id,
                     frame_id=frame_id,
                     is_diagnostic_wide_search=diagnostic_wide_search,
+                    calibrated_box=best_result.calibrated_box,
+                    search_level=best_result.search_level,
                 )
                 return best_result
 
@@ -416,6 +546,8 @@ class RecognitionService:
             session_id=session_id,
             frame_id=frame_id,
             is_diagnostic_wide_search=diagnostic_wide_search,
+            calibrated_box=best_result.calibrated_box,
+            search_level=best_result.search_level,
         )
 
     def _resolve_search_region_for_ref(

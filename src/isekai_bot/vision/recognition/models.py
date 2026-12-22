@@ -94,6 +94,8 @@ class ElementRecognitionResult:
     session_id: str = ""
     frame_id: str = ""
     is_diagnostic_wide_search: bool = False
+    calibrated_box: BoundingBox | None = None
+    search_level: str = "level1_expected"
 
 
 class RaritySelectorState(StrEnum):
@@ -153,6 +155,8 @@ class HammerOptionCandidate:
     reason: str
     availability: OptionAvailability = OptionAvailability.INCONCLUSIVE
     confidence: float = 0.0
+    availability_confidence: float = 0.0
+    quantity_confidence: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)

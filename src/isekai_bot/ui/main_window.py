@@ -553,20 +553,25 @@ class MainWindow(ctk.CTk):
         prof = self._calibration_controller.active_profile
         if prof is None:
             return None
+        rarity_id = (
+            self._automation_panel.cached_desired_rarity_id
+            if hasattr(self, "_automation_panel")
+            else "rarity.legendary"
+        )
+        session_id = ""
+        if getattr(cap, "window_identity", None) is not None:
+            session_id = cap.window_identity.session_id or ""
         try:
-            rarity_id = (
-                self._automation_panel.get_desired_rarity_id()
-                if hasattr(self, "_automation_panel")
-                else "rarity.legendary"
-            )
             return self._recognition_controller.state_detector.detect_state(
-                prof,
-                cap.image_bgr,
-                desired_rarity_id=rarity_id,
-                session_id=(cap.window_identity.session_id if cap.window_identity else "") or "",
+                frame_bgr=cap.image_bgr,
+                profile=prof,
+                session_id=session_id,
+                window=getattr(cap, "window_info", None),
+                selected_rarity_element_id=rarity_id,
             )
-        except Exception:
-            return None
+        except Exception as exc:
+            logger.warning("Falha ao reconhecer prévia operacional: %s", exc)
+            raise
 
     def _on_shared_profile_changed(self, profile) -> None:
         if profile is not None:
@@ -613,16 +618,7 @@ class MainWindow(ctk.CTk):
                 )
 
     def _capture_automation_preview(self) -> tuple[object | None, str]:
-        ident = self._controller.connected_identity
-        if ident is None:
-            return (None, "Jogo desconectado.")
-        try:
-            cap = self._controller._capture_service.capture_window(
-                self._controller._window_manager, ident
-            )
-            return (cap, "")
-        except Exception as exc:
-            return (None, str(exc))
+        return self._controller.capture_preview_result()
 
     def _build_storage_tab(self, parent: ctk.CTkFrame, t) -> None:
         parent.grid_columnconfigure((0, 1), weight=1)
@@ -1361,6 +1357,8 @@ class MainWindow(ctk.CTk):
         ):
             return
         self._closing = True
+        if hasattr(self, "_automation_panel"):
+            self._automation_panel.shutdown_preview()
         if self._after_id is not None:
             with contextlib.suppress(Exception):
                 self.after_cancel(self._after_id)

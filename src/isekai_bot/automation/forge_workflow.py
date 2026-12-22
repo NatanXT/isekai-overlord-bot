@@ -242,7 +242,7 @@ class ForgeWorkflowEngine:
         stabilization_delay_s: float = 0.6,
         max_attempts_per_step: int = 2,
         step_timeout_s: float = 15.0,
-        focus_wait_timeout_s: float = 20.0,
+        focus_wait_timeout_s: float = 30.0,
         on_progress: Callable[[ForgeWorkflowProgress], None] | None = None,
     ) -> None:
         self._detector = detector
@@ -312,6 +312,9 @@ class ForgeWorkflowEngine:
             return (False, WorkflowState.ERROR, "Nenhuma janela conectada para aguardar foco.")
 
         deadline = time.monotonic() + self._focus_wait_timeout_s
+        waited = False
+        last_emit_ts = 0.0
+        last_msg = ""
         while time.monotonic() < deadline:
             if self._stopped or self._emergency_stop.is_triggered:
                 return (
@@ -336,14 +339,22 @@ class ForgeWorkflowEngine:
                 and not live.state.is_minimized
                 and live.state.is_foreground
             ):
+                if waited:
+                    time.sleep(min(0.25, self._stabilization_delay_s))
                 return (True, WorkflowState.READY, "")
 
+            waited = True
+            remaining = max(0.0, deadline - time.monotonic())
             msg = (
-                "Jogo minimizado; restaure e clique na janela do jogo..."
+                f"Jogo minimizado; restaure e clique na janela do jogo ({remaining:.0f}s restantes)..."
                 if live.state.is_minimized
-                else "Aguardando você retornar à janela do jogo (sem forçar foco)..."
+                else f"Aguardando você retornar à janela do jogo ({remaining:.0f}s restantes; F8 cancela)..."
             )
-            state_cb(WorkflowState.WAITING_FOR_GAME_FOCUS, msg)
+            now = time.monotonic()
+            if msg != last_msg and (now - last_emit_ts >= 1.0 or last_emit_ts == 0.0):
+                state_cb(WorkflowState.WAITING_FOR_GAME_FOCUS, msg)
+                last_emit_ts = now
+                last_msg = msg
             time.sleep(0.15)
 
         return (
@@ -383,6 +394,7 @@ class ForgeWorkflowEngine:
         custom_hammer_quantity: int | None = None,
         auto_confirm_hammers_for_test: bool = False,
         reset_flags: bool = True,
+        dry_prepare_only: bool = False,
     ) -> ForgeWorkflowProgress:
         run_id = f"run_{uuid.uuid4().hex[:8]}"
         t_start = time.monotonic()
@@ -447,6 +459,17 @@ class ForgeWorkflowEngine:
                 hammers_reserved=hammers_reserved,
                 hammers_consumed=hammers_consumed,
             )
+            if state in (WorkflowState.PAUSED, WorkflowState.ERROR, WorkflowState.TIMEOUT):
+                logger.warning(
+                    "Evidência operacional [%s] | run=%s | última_ação=%s | próxima=%s | raridade=%s | martelos=%s | motivo=%s",
+                    state.value,
+                    run_id,
+                    last_action,
+                    next_action,
+                    recognized_rarity,
+                    selected_hammers,
+                    reason,
+                )
             if self._on_progress is not None:
                 self._on_progress(prog)
             return prog
@@ -1014,6 +1037,21 @@ class ForgeWorkflowEngine:
         ):
             return _emit(
                 WorkflowState.PAUSED,
+                "Raridade desejada não confirmada no seletor fechado antes de Iniciar.",
+            )
+
+        if dry_prepare_only:
+            next_action = "START_FORGE (bloqueado no teste de preparação)"
+            return _emit(
+                WorkflowState.COMPLETED,
+                "Preparação completa validada sem consumir martelos (encerrado antes de Iniciar).",
+            )
+        if desired_rarity_id and (
+            snap.rarity_result is None
+            or snap.rarity_result.state != RaritySelectorState.DESIRED_SELECTED
+        ):
+            return _emit(
+                WorkflowState.PAUSED,
                 "Raridade não confirmada imediatamente antes de Iniciar.",
             )
         if snap.state == GameScreenState.NO_RESOURCES:
@@ -1401,6 +1439,17 @@ class ForgeWorkflowEngine:
                 equipments_waiting=eq_waiting,
                 recommended_action=rec_action,
             )
+            if prog.state in (WorkflowState.PAUSED, WorkflowState.ERROR, WorkflowState.TIMEOUT):
+                logger.warning(
+                    "Evidência operacional [%s] | run=%s | última_ação=%s | próxima=%s | raridade=%s | martelos=%s | motivo=%s",
+                    prog.state.value,
+                    run_id,
+                    prog.last_action,
+                    prog.next_action,
+                    prog.recognized_rarity,
+                    prog.selected_hammers,
+                    prog.reason,
+                )
             if self._on_progress is not None:
                 self._on_progress(prog)
             return prog

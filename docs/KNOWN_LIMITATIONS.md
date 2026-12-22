@@ -1,7 +1,7 @@
-# Limitações Conhecidas — R0.1.0-Z.7 (`0.1.0rc8`)
+# Limitações Conhecidas — R0.1.0-Z.9 (`0.1.0rc10`)
 
-1. **Validação manual no jogo real pendente (Z.7):**
-   - A abertura real do menu Auto foi aprovada na R0.1.0-Z.4; o fluxo completo (calibração rápida por 7 telas, seleção de raridade, martelos, iniciar, equipamentos e ciclo contínuo) ainda aguarda validação assistida no jogo real. Todos os testes automatizados usam `SimulatedInputBackend` (validação lógica, não homologação real).
+1. **Validação manual no jogo real pendente (Z.9):**
+   - A abertura real do menu Auto foi aprovada na R0.1.0-Z.4; o fluxo unificado com busca adaptativa (`Z9-01`..`Z9-07`), espera de foco de até `30s` e comparação em altura variável ainda aguarda validação assistida no jogo real. Todos os testes automatizados usam `SimulatedInputBackend` ou stubs seguros (validação lógica, não homologação real).
 2. **Backends de captura (`PrintWindow` vs. `MSS` vs. `WGC`):**
    - `Win32PrintWindowBackend` (`PW_RENDERFULLCONTENT`) reduz a dependência de sobreposição de janelas em aplicativos desktop convencionais, mas janelas em modo exclusivo ou com aceleração específica podem retornar frame preto; nesses casos o sistema alterna automaticamente para `MssScreenBackend`, o qual ainda requer a área cliente visível no monitor. `Windows.Graphics.Capture` (WGC) não foi implementado nesta versão.
 3. **Leitura numérica local de martelos (`extract_quantity`):**

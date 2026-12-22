@@ -1,16 +1,19 @@
 $ErrorActionPreference = "Stop"
 
-$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+. (Join-Path $PSScriptRoot "common.ps1")
+
+$ProjectRoot = Get-IsekaiProjectRoot
 $VenvPython = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
 
-if (-not (Test-Path $VenvPython)) {
+if (-not (Test-Path -LiteralPath $VenvPython)) {
     Write-Host "Erro: ambiente virtual nao encontrado em $VenvPython." -ForegroundColor Red
+    Write-Host "Execute .\scripts\setup.ps1 ou .\scripts\run.ps1 para preparar o ambiente." -ForegroundColor Yellow
     exit 1
 }
 
 $Failed = $false
 
-Push-Location $ProjectRoot
+Push-Location -LiteralPath $ProjectRoot
 try {
     Write-Host "=== 1/4: Ruff check ===" -ForegroundColor Cyan
     & $VenvPython -m ruff check .

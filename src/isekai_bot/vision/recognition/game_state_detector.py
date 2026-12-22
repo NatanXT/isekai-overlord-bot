@@ -38,6 +38,7 @@ STATE_INSPECTION_ELEMENTS: tuple[str, ...] = (
     "state.loading",
     "state.no_resources",
     "equipment.comparison_dialog",
+    "equipment.new_item_panel",
     "equipment.equip_button",
     "equipment.sell_button",
     "equipment.indicator_up",
@@ -112,6 +113,142 @@ class GameStateDetector:
                 if x1 > x0 and y1 > y0:
                     return BoundingBox(x=x0, y=y0, width=x1 - x0, height=y1 - y0)
         return None
+
+    @staticmethod
+    def _resolve_indicator_region_contextual(
+        frame_w: int,
+        frame_h: int,
+        profile: CalibrationProfile,
+        results: dict[str, ElementRecognitionResult],
+    ) -> BoundingBox | None:
+        base_ind = GameStateDetector._resolve_indicator_region(frame_w, frame_h, profile)
+        for ind_eid in ("equipment.indicator_up", "equipment.indicator_down"):
+            ind_res = results.get(ind_eid)
+            if (
+                ind_res is not None
+                and ind_res.status == RecognitionStatus.DETECTED
+                and ind_res.detected_box is not None
+            ):
+                return ind_res.detected_box
+
+        # Shift indicator region if parent panel moved relative to its calibrated position
+        if base_ind is not None:
+            for parent_eid in ("equipment.new_item_panel", "equipment.comparison_dialog"):
+                p_res = results.get(parent_eid)
+                if (
+                    p_res is not None
+                    and p_res.status == RecognitionStatus.DETECTED
+                    and p_res.detected_box is not None
+                    and p_res.calibrated_box is not None
+                ):
+                    dx = p_res.detected_box.x - p_res.calibrated_box.x
+                    dy = p_res.detected_box.y - p_res.calibrated_box.y
+                    if dx != 0 or dy != 0:
+                        x0 = max(0, min(frame_w - 1, base_ind.x + dx))
+                        y0 = max(0, min(frame_h - 1, base_ind.y + dy))
+                        w = min(base_ind.width, frame_w - x0)
+                        h = min(base_ind.height, frame_h - y0)
+                        if w > 0 and h > 0:
+                            return BoundingBox(x=x0, y=y0, width=w, height=h)
+        return base_ind
+
+    def _apply_contextual_auto_menu_lookup(
+        self,
+        frame_bgr: np.ndarray,
+        profile: CalibrationProfile,
+        results: dict[str, ElementRecognitionResult],
+        session_id: str,
+        frame_id: str,
+        window: WindowInfo | None,
+    ) -> None:
+        """Use detected Auto-forge dialog as parent context for shifted inner controls."""
+        dlg_res = results.get("forge.auto_dialog")
+        if (
+            dlg_res is None
+            or dlg_res.status != RecognitionStatus.DETECTED
+            or dlg_res.detected_box is None
+        ):
+            return
+        ctx_box = dlg_res.detected_box
+        for eid in ("forge.rarity_selector", "forge.hammer_selector", "forge.start_button"):
+            cur = results.get(eid)
+            if cur is not None and cur.status in (
+                RecognitionStatus.DETECTED,
+                RecognitionStatus.NOT_CALIBRATED,
+                RecognitionStatus.AMBIGUOUS,
+            ):
+                continue
+            cand = self._recognition.recognize_element(
+                frame_bgr=frame_bgr,
+                profile=profile,
+                element_id=eid,
+                session_id=session_id,
+                frame_id=frame_id,
+                window=window,
+                context_region=ctx_box,
+            )
+            if cand.status == RecognitionStatus.DETECTED:
+                results[eid] = cand
+
+    def _apply_contextual_comparison_lookup(
+        self,
+        frame_bgr: np.ndarray,
+        profile: CalibrationProfile,
+        results: dict[str, ElementRecognitionResult],
+        session_id: str,
+        frame_id: str,
+        window: WindowInfo | None,
+    ) -> None:
+        """Locate comparison buttons/indicators within dynamic height-expanded panel context."""
+        frame_h, frame_w = frame_bgr.shape[:2]
+        panel_box: BoundingBox | None = None
+        for parent_eid in ("equipment.new_item_panel", "equipment.comparison_dialog"):
+            p_res = results.get(parent_eid)
+            if (
+                p_res is not None
+                and p_res.status == RecognitionStatus.DETECTED
+                and p_res.detected_box is not None
+            ):
+                panel_box = p_res.detected_box
+                break
+
+        if panel_box is None:
+            return
+
+        # Allow vertical growth/shrinkage when equipment has more or fewer attributes
+        pad_x = 40
+        pad_top = 20
+        pad_bottom = max(320, int(frame_h * 0.65))
+        x0 = max(0, panel_box.x - pad_x)
+        y0 = max(0, panel_box.y - pad_top)
+        x1 = min(frame_w, panel_box.x + panel_box.width + pad_x)
+        y1 = min(frame_h, panel_box.y + panel_box.height + pad_bottom)
+        dynamic_ctx = BoundingBox(x=x0, y=y0, width=max(1, x1 - x0), height=max(1, y1 - y0))
+
+        for eid in (
+            "equipment.sell_button",
+            "equipment.equip_button",
+            "equipment.indicator_up",
+            "equipment.indicator_down",
+        ):
+            cur = results.get(eid)
+            if cur is not None and cur.status in (
+                RecognitionStatus.DETECTED,
+                RecognitionStatus.NOT_CALIBRATED,
+                RecognitionStatus.AMBIGUOUS,
+            ):
+                continue
+            cand = self._recognition.recognize_element(
+                frame_bgr=frame_bgr,
+                profile=profile,
+                element_id=eid,
+                session_id=session_id,
+                frame_id=frame_id,
+                window=window,
+                context_region=dynamic_ctx,
+            )
+            if cand.status in (RecognitionStatus.DETECTED, RecognitionStatus.AMBIGUOUS):
+                results[eid] = cand
 
     def _inspect_hammer_state(
         self,
@@ -406,6 +543,103 @@ class GameStateDetector:
             reason=f"Não foi possível identificar o seletor nem a raridade '{label}'.",
         )
 
+    def _apply_contextual_rarity_lookup(
+        self,
+        frame_bgr: np.ndarray,
+        profile: CalibrationProfile,
+        results: dict[str, ElementRecognitionResult],
+        selected_rarity_element_id: str | None,
+        session_id: str,
+        frame_id: str,
+        window: WindowInfo | None,
+    ) -> None:
+        """Re-search desired rarity inside its active context (open list vs closed selector)."""
+        if not selected_rarity_element_id:
+            return
+        frame_h, frame_w = frame_bgr.shape[:2]
+        sel_res = results.get("forge.rarity_selector")
+        opts_res = results.get("forge.rarity_options_region")
+        selector_box = (
+            sel_res.detected_box
+            if sel_res is not None
+            and sel_res.status == RecognitionStatus.DETECTED
+            and sel_res.detected_box is not None
+            else None
+        )
+        opts_box = (
+            opts_res.detected_box
+            if opts_res is not None
+            and opts_res.status == RecognitionStatus.DETECTED
+            and opts_res.detected_box is not None
+            else None
+        )
+
+        cur_res = results.get(selected_rarity_element_id)
+        cur_box = (
+            cur_res.detected_box
+            if cur_res is not None
+            and cur_res.status == RecognitionStatus.DETECTED
+            and cur_res.detected_box is not None
+            else None
+        )
+
+        # Context A: Open dropdown list -> search exclusively within options region
+        if opts_box is not None:
+            if cur_box is not None and self._boxes_overlap_or_near(cur_box, opts_box, margin=12):
+                return
+            pad = 6
+            search_box = BoundingBox(
+                x=max(0, opts_box.x - pad),
+                y=max(0, opts_box.y - pad),
+                width=min(frame_w - max(0, opts_box.x - pad), opts_box.width + pad * 2),
+                height=min(frame_h - max(0, opts_box.y - pad), opts_box.height + pad * 2),
+            )
+            ctx_res = self._recognition.recognize_element(
+                frame_bgr=frame_bgr,
+                profile=profile,
+                element_id=selected_rarity_element_id,
+                session_id=session_id,
+                frame_id=frame_id,
+                window=window,
+                search_region_override=search_box,
+            )
+            if (
+                ctx_res.status == RecognitionStatus.DETECTED
+                and ctx_res.detected_box is not None
+                and self._boxes_overlap_or_near(ctx_res.detected_box, opts_box, margin=24)
+            ):
+                results[selected_rarity_element_id] = ctx_res
+            return
+
+        # Context B: Closed selector -> search exclusively within selector field
+        if selector_box is not None:
+            if cur_box is not None and self._boxes_overlap_or_near(
+                cur_box, selector_box, margin=12
+            ):
+                return
+            pad = 8
+            search_box = BoundingBox(
+                x=max(0, selector_box.x - pad),
+                y=max(0, selector_box.y - pad),
+                width=min(frame_w - max(0, selector_box.x - pad), selector_box.width + pad * 2),
+                height=min(frame_h - max(0, selector_box.y - pad), selector_box.height + pad * 2),
+            )
+            ctx_res = self._recognition.recognize_element(
+                frame_bgr=frame_bgr,
+                profile=profile,
+                element_id=selected_rarity_element_id,
+                session_id=session_id,
+                frame_id=frame_id,
+                window=window,
+                search_region_override=search_box,
+            )
+            if (
+                ctx_res.status == RecognitionStatus.DETECTED
+                and ctx_res.detected_box is not None
+                and self._boxes_overlap_or_near(ctx_res.detected_box, selector_box, margin=24)
+            ):
+                results[selected_rarity_element_id] = ctx_res
+
     def detect_state(
         self,
         frame_bgr: np.ndarray,
@@ -496,6 +730,31 @@ class GameStateDetector:
             frame_id=frame_id,
             window=window,
         )
+        self._apply_contextual_auto_menu_lookup(
+            frame_bgr=frame_bgr,
+            profile=profile,
+            results=results,
+            session_id=session_id,
+            frame_id=frame_id,
+            window=window,
+        )
+        self._apply_contextual_comparison_lookup(
+            frame_bgr=frame_bgr,
+            profile=profile,
+            results=results,
+            session_id=session_id,
+            frame_id=frame_id,
+            window=window,
+        )
+        self._apply_contextual_rarity_lookup(
+            frame_bgr=frame_bgr,
+            profile=profile,
+            results=results,
+            selected_rarity_element_id=selected_rarity_element_id,
+            session_id=session_id,
+            frame_id=frame_id,
+            window=window,
+        )
 
         # Priority 1: Blocking / special states
         if self._is_detected(results, "state.error_dialog"):
@@ -541,12 +800,28 @@ class GameStateDetector:
             )
 
         # Priority 2: Equipment comparison & Equipment found (MUST precede NO_RESOURCES!)
-        comp_active = self._is_detected(results, "equipment.comparison_dialog") or (
-            self._is_detected(results, "equipment.equip_button")
-            and self._is_detected(results, "equipment.sell_button")
+        comp_active = (
+            self._is_detected(results, "equipment.comparison_dialog")
+            or self._is_detected(results, "equipment.new_item_panel")
+            or (
+                self._is_detected(results, "equipment.equip_button")
+                and self._is_detected(results, "equipment.sell_button")
+            )
+            or (
+                (
+                    self._is_detected(results, "equipment.indicator_up")
+                    or self._is_detected(results, "equipment.indicator_down")
+                )
+                and (
+                    self._is_detected(results, "equipment.equip_button")
+                    or self._is_detected(results, "equipment.sell_button")
+                )
+            )
         )
         if comp_active:
-            ind_region = self._resolve_indicator_region(frame_w, frame_h, profile)
+            ind_region = self._resolve_indicator_region_contextual(
+                frame_w, frame_h, profile, results
+            )
             ind_crop = (
                 frame_bgr[
                     ind_region.y : ind_region.y + ind_region.height,
@@ -609,11 +884,19 @@ class GameStateDetector:
                 duration_ms=(time.perf_counter() - t0) * 1000.0,
             )
 
-        # Priority 4: Auto-forge menu
-        if self._is_detected(results, "forge.auto_dialog") or (
-            self._is_detected(results, "forge.start_button")
-            and self._is_detected(results, "forge.rarity_selector")
-        ):
+        # Priority 4: Auto-forge menu (multi-evidence)
+        auto_internal_hits = sum(
+            1
+            for eid in (
+                "forge.start_button",
+                "forge.rarity_selector",
+                "forge.hammer_selector",
+                "forge.rarity_options_region",
+                "forge.hammer_options_region",
+            )
+            if self._is_detected(results, eid)
+        )
+        if self._is_detected(results, "forge.auto_dialog") or auto_internal_hits >= 2:
             hammer_res = self._inspect_hammer_state(frame_bgr, profile, results)
             rarity_res = self._inspect_rarity_state(results, selected_rarity_element_id)
             return GameStateSnapshot(

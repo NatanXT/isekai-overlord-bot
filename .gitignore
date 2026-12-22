@@ -40,13 +40,13 @@ coverage.xml
 *.py,cover
 
 # Local runtime artifacts & configs
-logs/
-captures/
-protected/
-review/
-metadata/
-tmp/
-temp/
+/logs/
+/captures/
+/protected/
+/review/
+/metadata/
+/tmp/
+/temp/
 *.log
 config/settings.local.json
 settings.local.json

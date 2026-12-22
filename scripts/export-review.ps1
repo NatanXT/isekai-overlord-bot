@@ -1,5 +1,5 @@
 param(
-    [string]$Release = "R0.1.0-A.2",
+    [string]$Release = "R0.1.0-Z.9",
     [string]$OutputDirectory = "",
     [switch]$RunChecks,
     [switch]$OpenFolder
@@ -7,11 +7,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+. (Join-Path $PSScriptRoot "common.ps1")
+
+$ProjectRoot = Get-IsekaiProjectRoot
 $VenvPython = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
 
-if (-not (Test-Path $VenvPython)) {
+if (-not (Test-Path -LiteralPath $VenvPython)) {
     Write-Host "Erro: ambiente virtual nao encontrado em $VenvPython." -ForegroundColor Red
+    Write-Host "Execute .\scripts\setup.ps1 ou .\scripts\run.ps1 para preparar o ambiente." -ForegroundColor Yellow
     exit 1
 }
 
@@ -24,7 +27,7 @@ if ($RunChecks) {
 }
 
 Write-Host "=== Exportador de Auditoria ($Release) ===" -ForegroundColor Cyan
-Push-Location $ProjectRoot
+Push-Location -LiteralPath $ProjectRoot
 try {
     $Output = & $VenvPython @CmdArgs
     if ($LASTEXITCODE -ne 0) {
@@ -37,7 +40,7 @@ try {
     if ($OpenFolder -and $ZipLine) {
         $ZipPath = $ZipLine.Substring("ZIP_PATH=".Length)
         $Folder = Split-Path -Parent $ZipPath
-        if (Test-Path $Folder) {
+        if (Test-Path -LiteralPath $Folder) {
             Start-Process explorer.exe $Folder
         }
     }

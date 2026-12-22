@@ -72,3 +72,13 @@
 4. **Persistência:** Fechar e reabrir o bot, confirmando persistência do diretório, limites e proteções.
 5. **Sessão e geometria:** Desconectar (confirmar invalidação da captura), reconectar, mover/redimensionar/minimizar/restaurar e fechar o jogo (confirmando `WINDOW_UNAVAILABLE`).
 6. **Auditoria:** Na aba **Auditoria** (ou via `.\scripts\export-review.ps1`), gerar pacote ZIP, abrir pasta e conferir versão/nome.
+
+## 9. Validação de Portabilidade e Inicialização Única (`R0.1.0-A.3` / `R0.1.0-Z.8`)
+- **Inicialização única em clone limpo (sem `.venv`):** Executar `.\scripts\run.ps1`, confirmar criação automática do `.venv`, instalação das dependências e abertura da interface na aba **Automação** sem comandos extras.
+- **Reutilização do ambiente:** Fechar e executar `.\scripts\run.ps1` novamente, confirmando abertura direta sem reinstalação.
+- **Execução fora da raiz:** Executar `run.ps1` a partir de outro diretório e em caminho contendo espaços.
+
+## 10. Evidências Automatizadas e Preparação Supervisionada (`R0.1.0-Z.8`)
+- **Testes automatizados e de interface:** `.\scripts\check.ps1` (ruff, format, pytest, cobertura, pip check), `test_gui_smoke.py` (6 abas), `test_bootstrap_scripts.py` e `test_z8_regressions.py` (`Z8-01`..`Z8-05`).
+- **Testes simulados (validação lógica, não homologação real):** `test_e2e_mvp_pipeline.py` e `test_z8_05_dry_prepare_only_stops_before_start_forge` validam `Auto → Raridade → Martelos` encerrando antes de `START_FORGE`.
+- **Homologação real (pendente no jogo):** Executar **Preparar (sem consumir)** antes da primeira forja individual para validar abertura do Auto, seleção contextual de raridade e leitura numérica de martelos sem gasto.

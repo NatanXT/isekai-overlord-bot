@@ -25,6 +25,7 @@ from isekai_bot.vision.calibration.guided_wizard import (
 )
 from isekai_bot.vision.calibration.models import CalibrationProfile, SamplePolarity
 from isekai_bot.vision.calibration.smart_suggester import SmartCalibrationSuggester
+from isekai_bot.vision.recognition.models import RecognitionStatus
 from isekai_bot.vision.recognition.recognition_service import RecognitionService
 from isekai_bot.vision.screen_capture import is_frame_black
 
@@ -731,8 +732,12 @@ class GuidedCalibrationView(ctk.CTkFrame):
         if self._recognition_service is None:
             self._toast("Serviço de reconhecimento indisponível.", "warning")
             return
-        res = self._recognition_service.recognize_element(prof, img, eid)
-        if res.is_detected:
+        res = self._recognition_service.recognize_element(
+            frame_bgr=img,
+            profile=prof,
+            element_id=eid,
+        )
+        if res.status == RecognitionStatus.DETECTED:
             self._journey.mark_recognized(prof.profile_id, eid, True)
             self._validation_label.configure(
                 text=(

@@ -135,9 +135,22 @@ class HammerDropdownAnalyzer:
                 boxes.append((x, y, w, h))
             if not boxes:
                 continue
+            if len(boxes) > 1:
+                heights = sorted(b[3] for b in boxes)
+                med_h = heights[len(heights) // 2]
+                cys = sorted(b[1] + b[3] / 2.0 for b in boxes)
+                med_cy = cys[len(cys) // 2]
+                boxes = [
+                    b
+                    for b in boxes
+                    if b[3] >= med_h * 0.55 and abs((b[1] + b[3] / 2.0) - med_cy) <= med_h * 0.5
+                ]
+                if not boxes:
+                    continue
             boxes.sort(key=lambda b: b[0])
             digits: list[str] = []
             scores: list[float] = []
+            partial_failure = False
             for x, y, w, h in boxes:
                 glyph = cv2.resize(
                     binary[y : y + h, x : x + w], (16, 24), interpolation=cv2.INTER_AREA
@@ -153,7 +166,11 @@ class HammerDropdownAnalyzer:
                 if top_s >= min_score and top_d:
                     digits.append(top_d)
                     scores.append(top_s)
-            if digits:
+                else:
+                    # Never accept a partial number when any digit in the sequence fails
+                    partial_failure = True
+                    break
+            if digits and not partial_failure:
                 conf = sum(scores) / len(scores)
                 try:
                     val = int("".join(digits))
@@ -217,7 +234,9 @@ class HammerDropdownAnalyzer:
                     is_available=(status == OptionAvailability.AVAILABLE),
                     reason=reason,
                     availability=status,
-                    confidence=max(conf, qty_conf) if qty is not None else conf,
+                    confidence=min(conf, qty_conf) if qty is not None else conf,
+                    availability_confidence=conf,
+                    quantity_confidence=qty_conf,
                 )
             )
 
@@ -243,7 +262,9 @@ class HammerDropdownAnalyzer:
                         is_available=(status == OptionAvailability.AVAILABLE),
                         reason=reason,
                         availability=status,
-                        confidence=max(conf, qty_conf) if qty is not None else conf,
+                        confidence=min(conf, qty_conf) if qty is not None else conf,
+                        availability_confidence=conf,
+                        quantity_confidence=qty_conf,
                     )
                 )
 

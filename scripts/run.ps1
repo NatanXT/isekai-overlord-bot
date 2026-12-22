@@ -1,29 +1,47 @@
 $ErrorActionPreference = "Stop"
 
-$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$VenvPython = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
-$SetupScript = Join-Path $PSScriptRoot "setup.ps1"
+. (Join-Path $PSScriptRoot "common.ps1")
 
-if (-not (Test-Path $VenvPython)) {
-    Write-Host "Ambiente virtual nao encontrado em $VenvPython. Executando bootstrap automatico..." -ForegroundColor Yellow
-    & $SetupScript
+$ProjectRoot = Get-IsekaiProjectRoot
+$VenvDir = Join-Path $ProjectRoot ".venv"
+$VenvPython = Join-Path $VenvDir "Scripts\python.exe"
+$FingerprintFile = Join-Path $VenvDir ".deps_fingerprint"
+
+$health = Test-VenvHealth -ProjectRoot $ProjectRoot
+$expectedFingerprint = Get-DependencyFingerprint -ProjectRoot $ProjectRoot
+$currentFingerprint = ""
+if (Test-Path -LiteralPath $FingerprintFile) {
+    $currentFingerprint = (Get-Content -LiteralPath $FingerprintFile -Raw -ErrorAction SilentlyContinue).Trim()
 }
 
-& $VenvPython -c "import isekai_bot, customtkinter, mss, cv2, win32gui, PIL" 2>$null
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "Dependencias ausentes ou corrompidas. Reparando via setup.ps1..." -ForegroundColor Yellow
-    & $SetupScript
-    & $VenvPython -c "import isekai_bot, customtkinter, mss, cv2, win32gui, PIL" 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "Erro: falha ao restaurar dependencias." -ForegroundColor Red
-        exit 1
+$needsSetup = $false
+if (-not $health.Exists) {
+    Write-Host "Primeira execucao detectada: preparando ambiente virtual e dependencias..." -ForegroundColor Cyan
+    $needsSetup = $true
+} elseif (-not $health.Healthy) {
+    Write-Host "Ambiente virtual incompleto: $($health.Reason)" -ForegroundColor Yellow
+    Write-Host "Reparando ambiente automaticamente..." -ForegroundColor Cyan
+    $needsSetup = $true
+} elseif ($currentFingerprint -ne $expectedFingerprint) {
+    Write-Host "Alteracao nas dependencias detectada (pyproject.toml / requirements.lock). Atualizando ambiente..." -ForegroundColor Cyan
+    $needsSetup = $true
+}
+
+if ($needsSetup) {
+    $setupExit = Invoke-EnvironmentSetup -ProjectRoot $ProjectRoot
+    if ($setupExit -ne 0) {
+        Write-Host "Nao foi possivel inicializar o bot devido a falhas na preparacao do ambiente." -ForegroundColor Red
+        exit $setupExit
     }
 }
 
-Push-Location $ProjectRoot
+Push-Location -LiteralPath $ProjectRoot
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 try {
-    & $VenvPython -m isekai_bot
+    & $VenvPython -m isekai_bot @args
     exit $LASTEXITCODE
 } finally {
+    $ErrorActionPreference = $prevEap
     Pop-Location
 }

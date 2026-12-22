@@ -30,6 +30,7 @@ from isekai_bot.ui.controllers.automation_controller import (
 )
 from isekai_bot.ui.theme.tokens import ThemeTokens
 from isekai_bot.vision.calibration.models import CalibrationProfile
+from isekai_bot.vision.recognition.models import RecognitionStatus
 
 _RARITY_LABELS: dict[str, str | None] = {
     "Lendário": "rarity.legendary",
@@ -93,7 +94,8 @@ class AutomationPanel(ctk.CTkFrame):
         self._preview_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="isekai-prev")
         self._preview_in_flight = False
         self._preview_generation = 0
-        self._preview_context_key: tuple[str | None, int | None] = (None, None)
+        self._preview_context_key: tuple[str | None, int | None, str] = (None, None, "")
+        self._cached_rarity_id: str = "rarity.legendary"
         self._live_preview_var = ctk.BooleanVar(value=False)
         self._show_boxes_var = ctk.BooleanVar(value=True)
         self._show_labels_var = ctk.BooleanVar(value=True)
@@ -325,14 +327,14 @@ class AutomationPanel(ctk.CTkFrame):
         ctrl_card.grid(row=2, column=0, sticky="ew", pady=(0, t.pad_sm))
         ctrl_card.body.grid_columnconfigure((0, 1), weight=1)
 
-        self._btn_test_auto = ActionButton(
+        self._btn_prepare_dry = ActionButton(
             ctrl_card.body,
-            text="Testar abertura do Auto",
+            text="Preparar (sem consumir)",
             tokens=t,
-            variant="primary",
-            command=self._on_test_open_auto,
+            variant="secondary",
+            command=self._on_prepare_without_consume,
         )
-        self._btn_test_auto.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+        self._btn_prepare_dry.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 4))
 
         self._btn_run_once = ActionButton(
             ctrl_card.body,
@@ -449,7 +451,15 @@ class AutomationPanel(ctk.CTkFrame):
             tokens=t,
             command=self._on_simulate_full,
         )
-        self._btn_sim_full.grid(row=2, column=0, columnspan=2, sticky="ew", pady=t.pad_xs)
+        self._btn_sim_full.grid(row=2, column=0, sticky="ew", padx=(0, 4), pady=t.pad_xs)
+
+        self._btn_test_auto = ActionButton(
+            self._adv_card.body,
+            text="Testar abertura do Auto",
+            tokens=t,
+            command=self._on_test_open_auto,
+        )
+        self._btn_test_auto.grid(row=2, column=1, sticky="ew", padx=(4, 0), pady=t.pad_xs)
 
         self._readiness_summary = ctk.CTkLabel(
             self._adv_card.body,
@@ -583,6 +593,20 @@ class AutomationPanel(ctk.CTkFrame):
             self._on_select_profile(pid)
             self.refresh_readiness()
 
+    @property
+    def cached_desired_rarity_id(self) -> str:
+        """Thread-safe snapshot of the desired rarity captured on the UI thread."""
+        return self._cached_rarity_id
+
+    def shutdown_preview(self) -> None:
+        """Cancel pending preview callbacks and shut down the preview worker pool."""
+        self._preview_generation += 1
+        if self._preview_after_id is not None:
+            with contextlib.suppress(Exception):
+                self.after_cancel(self._preview_after_id)
+            self._preview_after_id = None
+        self._preview_executor.shutdown(wait=False, cancel_futures=True)
+
     def _on_toggle_live_preview(self) -> None:
         if self._preview_after_id is not None:
             self.after_cancel(self._preview_after_id)
@@ -590,6 +614,8 @@ class AutomationPanel(ctk.CTkFrame):
         if self._live_preview_var.get():
             self._refresh_live_preview_once()
             self._schedule_live_preview()
+        else:
+            self._preview_generation += 1
 
     def _schedule_live_preview(self) -> None:
         if not self._live_preview_var.get():
@@ -610,12 +636,15 @@ class AutomationPanel(ctk.CTkFrame):
         win = self._get_connected_window()
         expected_pid = prof.profile_id if prof is not None else None
         expected_hwnd = win.identity.hwnd if win is not None else None
+        expected_rarity = self.get_desired_rarity_id()
+        self._cached_rarity_id = expected_rarity
         gen = self._preview_generation
         self._preview_in_flight = True
 
         def _worker() -> None:
             cap = None
             err = ""
+            rec_err = ""
             snap = None
             try:
                 cap, err = self._capture_preview_fn()
@@ -624,7 +653,10 @@ class AutomationPanel(ctk.CTkFrame):
                     and getattr(cap, "is_success", False)
                     and callable(self._recognize_preview_fn)
                 ):
-                    snap = self._recognize_preview_fn(cap)
+                    try:
+                        snap = self._recognize_preview_fn(cap)
+                    except Exception as exc:
+                        rec_err = str(exc)
             except Exception as exc:
                 err = str(exc)
 
@@ -634,9 +666,11 @@ class AutomationPanel(ctk.CTkFrame):
                     return
                 cur_p = self._get_active_profile()
                 cur_w = self._get_connected_window()
-                if (cur_p.profile_id if cur_p else None) != expected_pid or (
-                    cur_w.identity.hwnd if cur_w else None
-                ) != expected_hwnd:
+                if (
+                    (cur_p.profile_id if cur_p else None) != expected_pid
+                    or (cur_w.identity.hwnd if cur_w else None) != expected_hwnd
+                    or self.get_desired_rarity_id() != expected_rarity
+                ):
                     return
                 if cap is None or not getattr(cap, "is_success", False):
                     self._preview_meta_label.configure(
@@ -646,11 +680,30 @@ class AutomationPanel(ctk.CTkFrame):
                     return
                 backend = getattr(cap, "capture_backend", "MSS")
                 ts = cap.timestamp.strftime("%H:%M:%S")
-                state_txt = f" | Tela: {snap.state.value}" if snap is not None else ""
-                self._preview_meta_label.configure(
-                    text=(f"Backend: {backend} | {cap.width}x{cap.height}{state_txt} | {ts}"),
-                    text_color=self._tokens.text_secondary,
-                )
+                if rec_err:
+                    self._preview_meta_label.configure(
+                        text=f"Backend: {backend} | Erro no reconhecimento: {rec_err} | {ts}",
+                        text_color=self._tokens.error,
+                    )
+                else:
+                    state_txt = f" | Tela: {snap.state.value}" if snap is not None else ""
+                    det_count = (
+                        sum(
+                            1
+                            for r in snap.element_results.values()
+                            if r.status == RecognitionStatus.DETECTED
+                        )
+                        if snap is not None
+                        else 0
+                    )
+                    elem_txt = f" | Elem: {det_count}" if snap is not None else ""
+                    self._preview_meta_label.configure(
+                        text=(
+                            f"Backend: {backend} | {cap.width}x{cap.height}"
+                            f"{state_txt}{elem_txt} | {ts}"
+                        ),
+                        text_color=self._tokens.text_secondary,
+                    )
                 self._live_overlay.render_frame(
                     cap.image_bgr,
                     snapshot=snap,
@@ -671,9 +724,12 @@ class AutomationPanel(ctk.CTkFrame):
     def refresh_readiness(self) -> None:
         profile = self._get_active_profile()
         win = self._get_connected_window()
+        rarity_id = self.get_desired_rarity_id()
+        self._cached_rarity_id = rarity_id
         ctx_key = (
             profile.profile_id if profile is not None else None,
             win.identity.hwnd if win is not None else None,
+            rarity_id,
         )
         if ctx_key != self._preview_context_key:
             self._preview_context_key = ctx_key
@@ -912,6 +968,40 @@ class AutomationPanel(ctk.CTkFrame):
             custom_hammer_quantity=self._parsed_custom_qty(),
             stabilization_delay_s=self._delay_seconds(),
             max_attempts=int(self._retries_var.get()),
+        )
+
+    def _on_prepare_without_consume(self) -> None:
+        profile = self._get_active_profile()
+        win = self._get_connected_window()
+        if profile is None or win is None or not self._real_auth_var.get():
+            self._on_toast(
+                "Conecte ao jogo, selecione um perfil e marque a autorização para preparar.",
+                "warning",
+            )
+            return
+        self._stop_monitoring()
+        auth = AutomationAuthorization(
+            mode=ExecutionMode.SINGLE_FORGE_RUN,
+            real_execution_authorized=True,
+            terms_confirmed=True,
+            authorized_profile_id=profile.profile_id,
+            authorized_rarity_id=self._desired_rarity_id(),
+            authorized_session_id=win.identity.session_id,
+            authorized_hwnd=win.identity.hwnd,
+            authorized_pid=win.identity.pid,
+            require_hotkey=True,
+        )
+        self._controller.start_workflow(
+            profile=profile,
+            auth=auth,
+            desired_rarity_id=self._desired_rarity_id(),
+            hammer_strategy=_HAMMER_STRATEGY_LABELS.get(
+                self._hammer_strategy_var.get(), HammerStrategy.MAX_AVAILABLE
+            ),
+            custom_hammer_quantity=self._parsed_custom_qty(),
+            stabilization_delay_s=self._delay_seconds(),
+            max_attempts=int(self._retries_var.get()),
+            dry_prepare_only=True,
         )
 
     def _on_test_open_auto(self) -> None:

@@ -68,6 +68,96 @@ class TemplateMatcher:
             )
 
         result_map = cv2.matchTemplate(search_gray, template_gray, cv2.TM_CCOEFF_NORMED)
+        return self._evaluate_result_map(result_map, tw, th, threshold)
+
+    def match_gray_multiscale(
+        self,
+        search_gray: np.ndarray,
+        template_gray: np.ndarray,
+        threshold: float,
+        scales: tuple[float, ...] = (0.95, 1.05),
+    ) -> RawMatchOutcome:
+        """Run bounded multiscale matching after scale 1.0 fails, within [0.90, 1.10]."""
+        base = self.match_gray(search_gray, template_gray, threshold)
+        if not base.valid or (base.local_box is not None and base.score >= threshold):
+            return base
+
+        sh, sw = search_gray.shape[:2]
+        th, tw = template_gray.shape[:2]
+        best_outcome = base
+        for scale in scales:
+            if scale < 0.90 or scale > 1.10 or abs(scale - 1.0) < 1e-3:
+                continue
+            ntw = max(4, int(round(tw * scale)))
+            nth = max(4, int(round(th * scale)))
+            if ntw > sw or nth > sh:
+                continue
+            interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
+            scaled_tmpl = cv2.resize(template_gray, (ntw, nth), interpolation=interp)
+            outcome = self.match_gray(search_gray, scaled_tmpl, threshold)
+            if outcome.valid and outcome.score > best_outcome.score:
+                best_outcome = outcome
+            if (
+                outcome.valid
+                and outcome.local_box is not None
+                and outcome.score >= threshold
+                and "ambígua" not in outcome.reason.lower()
+            ):
+                return outcome
+        return best_outcome
+
+    def match_gray_border_masked(
+        self,
+        search_gray: np.ndarray,
+        template_gray: np.ndarray,
+        threshold: float,
+        border_fraction: float = 0.22,
+        right_arrow_fraction: float = 0.26,
+    ) -> RawMatchOutcome:
+        """Match template using only stable borders and right dropdown arrow, masking variable interior."""
+        if search_gray.size == 0 or template_gray.size == 0:
+            return RawMatchOutcome(False, 0.0, None, None, "Imagem ou template vazio.")
+        sh, sw = search_gray.shape[:2]
+        th, tw = template_gray.shape[:2]
+        if th > sh or tw > sw:
+            return RawMatchOutcome(
+                False,
+                0.0,
+                None,
+                None,
+                f"Template ({tw}x{th}) maior que a região de busca ({sw}x{sh}).",
+            )
+        if th < 12 or tw < 20:
+            return self.match_gray(search_gray, template_gray, threshold)
+
+        bw = max(3, int(round(tw * border_fraction * 0.5)))
+        bh = max(3, int(round(th * border_fraction)))
+        rw = max(bw, int(round(tw * right_arrow_fraction)))
+        mask = np.full((th, tw), 255, dtype=np.uint8)
+        ix0, ix1 = bw, max(bw + 1, tw - rw)
+        iy0, iy1 = bh, max(bh + 1, th - bh)
+        mask[iy0:iy1, ix0:ix1] = 0
+
+        border_pixels = template_gray[mask > 0]
+        if border_pixels.size < 16 or float(np.std(border_pixels)) < self._min_template_std:
+            return RawMatchOutcome(
+                False,
+                0.0,
+                None,
+                None,
+                "Bordas do template sem variância suficiente para máscara estrutural.",
+            )
+
+        result_map = cv2.matchTemplate(search_gray, template_gray, cv2.TM_CCOEFF_NORMED, mask=mask)
+        return self._evaluate_result_map(result_map, tw, th, threshold)
+
+    def _evaluate_result_map(
+        self,
+        result_map: np.ndarray,
+        tw: int,
+        th: int,
+        threshold: float,
+    ) -> RawMatchOutcome:
         if not np.all(np.isfinite(result_map)):
             return RawMatchOutcome(
                 valid=False,

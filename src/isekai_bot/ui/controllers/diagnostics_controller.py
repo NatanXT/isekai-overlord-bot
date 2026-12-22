@@ -147,6 +147,10 @@ class DiagnosticsController:
         return self._connected_window
 
     @property
+    def connected_identity(self) -> WindowIdentity | None:
+        return self._connected_identity
+
+    @property
     def connected_is_validated_game(self) -> bool:
         return self._connected_is_validated_game
 
@@ -574,6 +578,34 @@ class DiagnosticsController:
         """Capture and return a BGR frame from the currently connected window, or None."""
         bgr, _err, _sid = self.capture_live_frame_with_reason()
         return bgr
+
+    def capture_preview_result(self) -> tuple[CaptureResult | None, str]:
+        """Thread-safe capture returning (CaptureResult, error_message) for UI live preview."""
+        with self._session_lock:
+            if self._closing:
+                return (None, "Controlador em encerramento.")
+            if self._connected_identity is None or self.state != AppState.CONNECTED:
+                return (None, "Jogo desconectado.")
+            identity = self._connected_identity
+            connected_win = self._connected_window
+            gen = self._session_generation
+            sess_id = self._session_id or ""
+
+        try:
+            self._execution_guard.assert_capture_allowed(
+                app_state=self.state,
+                window=connected_win,
+                expected_identity=identity,
+            )
+            result = self._capture_service.capture_window(self._window_manager, identity)
+            if not self._is_session_current(gen, sess_id):
+                return (None, "Sessão alterada durante a captura.")
+            if result.is_success and result.image_bgr is not None:
+                return (result, "")
+            return (None, result.error_message or "Falha ao capturar área cliente.")
+        except Exception as exc:
+            logger.debug("Prévia operacional falhou na captura: %s", exc)
+            return (None, str(exc))
 
     def _run_capture(self, identity: WindowIdentity, gen: int, sess_id: str | None) -> None:
         try:

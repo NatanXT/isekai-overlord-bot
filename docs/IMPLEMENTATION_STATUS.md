@@ -1,8 +1,8 @@
 # Status de Implementação — Isekai Overlord Bot
 
 - **Branch:** `dev`
-- **Baseline anterior:** `R0.1.0-Z.6` (`0.1.0rc7`, 175 testes aprovados, 68% cobertura)
-- **Versão atual:** `R0.1.0-Z.7 — Release Candidate 8` (`0.1.0rc8`)
+- **Baseline anterior:** `R0.1.0-Z.8` (`0.1.0rc9`, 189 testes aprovados, 74% cobertura)
+- **Versão atual:** `R0.1.0-Z.9 — Release Candidate 10` (`0.1.0rc10`)
 
 ## Situação Individual por Frente
 - **R0.1.0-A / A.1 / A.2 (Fundação, Janela Canônica, Armazenamento FIFO, Auditoria):** Homologada manualmente.
