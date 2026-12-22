@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
+import sys
 import time
+from ctypes import wintypes
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
@@ -26,12 +30,90 @@ from isekai_bot.vision.image_models import CaptureResult, CaptureStatus
 logger = logging.getLogger(__name__)
 
 OCCLUSION_NOTICE = "Aviso: MSS captura pixels visíveis da tela. Janelas sobrepostas à área do jogo podem aparecer na captura."
+PRINT_WINDOW_NOTICE = (
+    "Captura direta da janela via Win32 PrintWindow (independente de sobreposição)."
+)
+
+
+class CaptureBackendKind(StrEnum):
+    """Supported official Windows capture backends."""
+
+    WGC = "WGC"
+    PRINT_WINDOW = "PRINT_WINDOW"
+    MSS = "MSS"
 
 
 class ScreenCaptureBackendProtocol(Protocol):
     """Protocol for raw screen region capture backends."""
 
     def grab_bgra(self, region: dict[str, int]) -> np.ndarray: ...
+
+
+def is_frame_black(image_bgr: np.ndarray) -> bool:
+    """Return True when a captured frame is uniformly black/empty."""
+    if image_bgr is None or image_bgr.size == 0:
+        return True
+    return float(np.mean(image_bgr)) < 1.5 and float(np.std(image_bgr)) < 0.5
+
+
+class Win32PrintWindowBackend:
+    """Captures window content via official Win32 PrintWindow (PW_RENDERFULLCONTENT)."""
+
+    backend_kind = CaptureBackendKind.PRINT_WINDOW
+
+    def grab_window_client_bgra(self, hwnd: int, geometry) -> np.ndarray:
+        if sys.platform != "win32" or not hwnd:
+            raise CaptureBackendError("PrintWindow disponível apenas no Windows com HWND válido.")
+        import win32con
+        import win32gui
+        import win32ui
+
+        win_rect = win32gui.GetWindowRect(hwnd)
+        w_left, w_top, w_right, w_bottom = win_rect
+        w_width = max(1, w_right - w_left)
+        w_height = max(1, w_bottom - w_top)
+
+        hwnd_dc = win32gui.GetWindowDC(hwnd)
+        if not hwnd_dc:
+            raise CaptureBackendError("Falha ao obter WindowDC para PrintWindow.")
+        mfc_dc = None
+        save_dc = None
+        bitmap = None
+        try:
+            mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
+            save_dc = mfc_dc.CreateCompatibleDC()
+            bitmap = win32ui.CreateBitmap()
+            bitmap.CreateCompatibleBitmap(mfc_dc, w_width, w_height)
+            save_dc.SelectObject(bitmap)
+            # PW_RENDERFULLCONTENT = 0x00000002 (renders DirectX/Unity/DWM content off-occlusion)
+            res = ctypes.windll.user32.PrintWindow(
+                wintypes.HWND(hwnd),
+                wintypes.HDC(save_dc.GetSafeHdc()),
+                wintypes.UINT(0x00000002),
+            )
+            if res == 0:
+                raise CaptureBackendError("PrintWindow retornou 0 (renderização não suportada).")
+            bmp_str = bitmap.GetBitmapBits(True)
+            img = np.frombuffer(bmp_str, dtype=np.uint8).reshape((w_height, w_width, 4))
+
+            c_off_x = max(0, geometry.client_left - w_left)
+            c_off_y = max(0, geometry.client_top - w_top)
+            c_end_x = min(w_width, c_off_x + geometry.client_width)
+            c_end_y = min(w_height, c_off_y + geometry.client_height)
+            if c_end_x <= c_off_x or c_end_y <= c_off_y:
+                raise CaptureBackendError(
+                    "Recorte da área cliente fora dos limites de PrintWindow."
+                )
+            return np.ascontiguousarray(img[c_off_y:c_end_y, c_off_x:c_end_x])
+        finally:
+            if bitmap is not None:
+                win32gui.DeleteObject(bitmap.GetHandle())
+            if save_dc is not None:
+                save_dc.DeleteDC()
+            if mfc_dc is not None:
+                mfc_dc.DeleteDC()
+            win32gui.ReleaseDC(hwnd, hwnd_dc)
+            _ = win32con
 
 
 class MssScreenBackend:
@@ -101,10 +183,17 @@ def validate_capture_geometry(
 
 
 class ScreenCaptureService:
-    """Captures client area of a validated window and exports PNG snapshots."""
+    """Captures client area of a validated window (PrintWindow -> MSS fallback) and exports PNG snapshots."""
 
-    def __init__(self, backend: ScreenCaptureBackendProtocol | None = None) -> None:
+    def __init__(
+        self,
+        backend: ScreenCaptureBackendProtocol | None = None,
+        prefer_print_window: bool = True,
+    ) -> None:
+        self._custom_backend = backend is not None
         self._backend = backend if backend is not None else MssScreenBackend()
+        self._print_window = Win32PrintWindowBackend()
+        self._prefer_print_window = prefer_print_window
 
     def capture_window(
         self,
@@ -119,26 +208,52 @@ class ScreenCaptureService:
         virtual_bounds = window_manager.get_virtual_screen_bounds()
         bounds_warning = validate_capture_geometry(window_before, virtual_bounds)
 
-        region = window_before.geometry.as_mss_region()
-        raw_bgra = self._backend.grab_bgra(region)
-        image_bgr = bgra_to_bgr(raw_bgra)
+        used_backend = CaptureBackendKind.MSS.value
+        warnings: list[str] = []
+        image_bgr: np.ndarray | None = None
+
+        if not self._custom_backend and self._prefer_print_window and sys.platform == "win32":
+            try:
+                pw_bgra = self._print_window.grab_window_client_bgra(
+                    window_before.identity.hwnd, window_before.geometry
+                )
+                pw_bgr = bgra_to_bgr(pw_bgra)
+                if not is_frame_black(pw_bgr):
+                    image_bgr = pw_bgr
+                    used_backend = CaptureBackendKind.PRINT_WINDOW.value
+                    warnings.append(PRINT_WINDOW_NOTICE)
+                else:
+                    warnings.append("PrintWindow retornou quadro preto; usando fallback MSS.")
+            except Exception as exc:
+                logger.debug(
+                    "PrintWindow indisponível para HWND=%s: %s", window_before.identity.hwnd, exc
+                )
+
+        if image_bgr is None:
+            region = window_before.geometry.as_mss_region()
+            raw_bgra = self._backend.grab_bgra(region)
+            image_bgr = bgra_to_bgr(raw_bgra)
+            used_backend = CaptureBackendKind.MSS.value
+            warnings.append(OCCLUSION_NOTICE)
 
         height, width = image_bgr.shape[:2]
         if width <= 0 or height <= 0:
             raise CaptureBackendError("Imagem capturada possui dimensões nulas.")
 
-        warnings: list[str] = [OCCLUSION_NOTICE]
         if bounds_warning:
             warnings.append(bounds_warning)
 
         try:
             window_after = window_manager.refresh_window(expected_identity)
-            if window_after.geometry != window_before.geometry:
-                warnings.append(
-                    "A geometria da janela foi alterada durante a captura; valide a prévia."
-                )
-        except Exception:
-            warnings.append("Não foi possível revalidar a janela após a captura.")
+        except Exception as exc:
+            raise CaptureBackendError(
+                "Não foi possível revalidar a identidade da janela após a captura."
+            ) from exc
+
+        if window_after.geometry != window_before.geometry:
+            raise CaptureBackendError(
+                "A geometria da janela foi alterada durante a captura; quadro descartado."
+            )
 
         duration_ms = (time.perf_counter() - started) * 1000.0
         return CaptureResult(
@@ -152,6 +267,7 @@ class ScreenCaptureService:
             image_bgr=image_bgr,
             warning_message=" ".join(warnings),
             error_message=None,
+            capture_backend=used_backend,
         )
 
     @staticmethod

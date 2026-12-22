@@ -1,10 +1,12 @@
-# Limitações Conhecidas — R0.1.0-Z.4 (`0.1.0rc5`)
+# Limitações Conhecidas — R0.1.0-Z.7 (`0.1.0rc8`)
 
-1. **Validação manual no jogo real pendente (D.2 .. Z.4):**
-   - Nenhuma ação real (`SendInput`) foi executada no jogo real durante o desenvolvimento desacompanhado; todos os fluxos operacionais foram validados com `SimulatedInputBackend` e capturas/cenários controlados.
-2. **Leitura numérica local de martelos (`extract_quantity`):**
+1. **Validação manual no jogo real pendente (Z.7):**
+   - A abertura real do menu Auto foi aprovada na R0.1.0-Z.4; o fluxo completo (calibração rápida por 7 telas, seleção de raridade, martelos, iniciar, equipamentos e ciclo contínuo) ainda aguarda validação assistida no jogo real. Todos os testes automatizados usam `SimulatedInputBackend` (validação lógica, não homologação real).
+2. **Backends de captura (`PrintWindow` vs. `MSS` vs. `WGC`):**
+   - `Win32PrintWindowBackend` (`PW_RENDERFULLCONTENT`) reduz a dependência de sobreposição de janelas em aplicativos desktop convencionais, mas janelas em modo exclusivo ou com aceleração específica podem retornar frame preto; nesses casos o sistema alterna automaticamente para `MssScreenBackend`, o qual ainda requer a área cliente visível no monitor. `Windows.Graphics.Capture` (WGC) não foi implementado nesta versão.
+3. **Leitura numérica local de martelos (`extract_quantity`):**
    - Utiliza correspondência local de dígitos OpenCV sem dependências externas; fontes estilizadas incomuns no jogo real podem exigir calibração explícita de `forge.hammer_option_<N>` ou validação manual antes de iniciar.
-3. **Empacotamento executável Windows (`PyInstaller`):**
+4. **Empacotamento executável Windows (`PyInstaller`):**
    - `packaging/isekai_bot.spec` e `scripts/build-exe.ps1` estão incluídos e validados no pacote de revisão, porém a geração do `.exe` final permanece pendente de execução/validação em ambiente com `PyInstaller` instalado fora do sandbox.
-4. **Parada de emergência `F8`:**
+5. **Parada de emergência `F8`:**
    - Interrompe imediatamente os cliques e o workflow do bot, mas não cancela uma forja já iniciada pelo cliente/servidor do jogo.

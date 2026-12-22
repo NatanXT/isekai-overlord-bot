@@ -15,6 +15,7 @@ from isekai_bot.ui.components.custom_dialogs import CustomConfirmDialog
 from isekai_bot.ui.components.detection_overlay import DetectionOverlay
 from isekai_bot.ui.components.diagnostic_field import DiagnosticField
 from isekai_bot.ui.components.section_card import SectionCard
+from isekai_bot.ui.components.styled_dropdown import StyledDropdown
 from isekai_bot.ui.controllers.recognition_controller import (
     RecognitionController,
     RecognitionUiCallbacks,
@@ -166,13 +167,12 @@ class RecognitionPanel(ctk.CTkFrame):
             font=(t.font_family, t.font_size_small),
             text_color=t.text_secondary,
         ).pack(side="left", padx=(t.pad_sm, 4))
-        ctk.CTkOptionMenu(
+        StyledDropdown(
             ctrl,
+            tokens=t,
             variable=self._interval_var,
             values=["1000 ms", "1500 ms", "2000 ms"],
-            width=100,
-            fg_color=t.bg_secondary,
-            button_color=t.surface_elevated,
+            width=105,
         ).pack(side="left", padx=(0, t.pad_sm))
 
         ctk.CTkLabel(
@@ -181,14 +181,13 @@ class RecognitionPanel(ctk.CTkFrame):
             font=(t.font_family, t.font_size_small),
             text_color=t.text_secondary,
         ).pack(side="left", padx=(t.pad_xs, 4))
-        ctk.CTkOptionMenu(
+        StyledDropdown(
             ctrl,
+            tokens=t,
             variable=self._rarity_var,
             values=list(_RARITY_DISPLAY_TO_ID.keys()),
             command=self._on_rarity_changed,
             width=195,
-            fg_color=t.bg_secondary,
-            button_color=t.surface_elevated,
         ).pack(side="left", padx=(0, t.pad_xs))
 
         # Row 2 Left: Detection Overlay

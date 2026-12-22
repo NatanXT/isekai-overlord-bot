@@ -57,6 +57,8 @@ class ManagedCaptureEntry:
     window_title: str
     process_name: str
     session_id: str | None = None
+    context: str = "general"
+    capture_backend: str = "MSS"
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,6 +318,8 @@ class CaptureStorageManager:
                         window_title=str(item.get("window_title", "")),
                         process_name=str(item.get("process_name", "")),
                         session_id=item.get("session_id"),
+                        context=str(item.get("context", "general") or "general"),
+                        capture_backend=str(item.get("capture_backend", "MSS") or "MSS"),
                     )
                 )
             except (KeyError, TypeError, ValueError):
@@ -543,6 +547,8 @@ class CaptureStorageManager:
                 if capture.window_identity
                 else "",
                 session_id=capture.window_identity.session_id if capture.window_identity else None,
+                context="general",
+                capture_backend=getattr(capture, "capture_backend", "MSS"),
             )
             entries.append(entry)
             self._save_manifest_unlocked(entries)

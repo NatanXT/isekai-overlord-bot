@@ -218,20 +218,86 @@ class DiagnosticsController:
                 error=err,
             )
 
-    def detect_game_async(self) -> None:
-        """Search for canonical game windows using executable and title criteria."""
+    def detect_game_async(self, auto_connect_single: bool = False) -> None:
+        """Idempotently detect canonical game windows without dropping valid sessions."""
         if self._closing or self.state in (AppState.CAPTURING, AppState.DETECTING):
             return
-        if self._connected_identity is not None:
-            self.disconnect()
+        with self._session_lock:
+            existing_ident = self._connected_identity
+            existing_win = self._connected_window
+
+        if existing_ident is not None:
+            self._executor.submit(
+                self._run_idempotent_detect, existing_ident, existing_win, auto_connect_single
+            )
+            return
 
         self._state_manager.transition_to(
             AppState.DETECTING,
             message="Buscando janela canônica do jogo...",
         )
-        self._executor.submit(self._run_detect_game)
+        self._executor.submit(self._run_detect_game, auto_connect_single)
 
-    def _run_detect_game(self) -> None:
+    def _run_idempotent_detect(
+        self,
+        existing_ident: WindowIdentity,
+        existing_win: WindowInfo | None,
+        auto_connect_single: bool,
+    ) -> None:
+        try:
+            refreshed_raw = self._window_manager.refresh_window(existing_ident)
+            refreshed = replace(
+                refreshed_raw,
+                identity=replace(refreshed_raw.identity, session_id=existing_ident.session_id),
+            )
+            if refreshed.state.is_valid and refreshed.state.is_visible:
+                is_game = self._window_manager.is_validated_game_window(
+                    refreshed,
+                    expected_process_names=self._config.window_detection.expected_process_names,
+                    expected_titles=self._config.window_detection.expected_titles,
+                )
+                with self._session_lock:
+                    if (
+                        self._connected_identity is not None
+                        and self._connected_identity.hwnd == existing_ident.hwnd
+                    ):
+                        self._connected_window = refreshed
+                        self._connected_is_validated_game = is_game
+                msg = f"Conexão ativa preservada: '{refreshed.title}' (HWND={refreshed.identity.hwnd})."
+                logger.info(msg)
+                self._post_ui(
+                    lambda w=refreshed, g=is_game, m=msg: (
+                        (
+                            self._callbacks.on_window_updated(w, g),
+                            self._callbacks.on_storage_message(m, False),
+                        )
+                        if self._callbacks and not self._closing
+                        else None
+                    )
+                )
+                return
+        except (WindowUnavailableError, WindowIdentityMismatchError):
+            logger.info("Janela anteriormente conectada foi encerrada ou invalidada; reconectando.")
+            self.disconnect()
+            self._state_manager.transition_to(
+                AppState.DETECTING,
+                message="Janela anterior encerrada. Buscando jogo...",
+            )
+            self._run_detect_game(auto_connect_single)
+            return
+        except Exception as exc:
+            logger.warning("Falha transitória ao verificar conexão ativa (preservando): %s", exc)
+            if existing_win is not None:
+                self._post_ui(
+                    lambda m="Falha ao atualizar janela; sessão anterior preservada.": (
+                        self._callbacks.on_storage_message(m, True)
+                        if self._callbacks and not self._closing
+                        else None
+                    )
+                )
+            return
+
+    def _run_detect_game(self, auto_connect_single: bool = False) -> None:
         try:
             candidates = self._window_manager.detect_candidates(
                 target_titles=self._config.window_detection.expected_titles,
@@ -243,9 +309,8 @@ class DiagnosticsController:
 
             if len(candidates) == 1:
                 cand = candidates[0].window
-                msg = (
-                    f"Jogo localizado: {cand.title} ({cand.identity.process_name}). "
-                    "Clique em Conectar."
+                msg = f"Jogo localizado: {cand.title} ({cand.identity.process_name}). " + (
+                    "Conectando..." if auto_connect_single else "Clique em Conectar."
                 )
             elif len(candidates) > 1:
                 msg = f"{len(candidates)} janelas candidatas do jogo encontradas. Selecione e conecte."
@@ -260,6 +325,8 @@ class DiagnosticsController:
                     else None
                 )
             )
+            if auto_connect_single and len(candidates) == 1:
+                self.connect_to_window(candidates[0].window)
         except Exception as exc:
             err = str(exc)
             logger.exception("Erro ao detectar janelas do jogo.")
@@ -275,8 +342,16 @@ class DiagnosticsController:
             return
         with self._session_lock:
             if self._connected_identity is not None:
-                logger.warning("Já existe uma conexão ativa; desconecte antes de conectar outra.")
-                return
+                if self._connected_identity.hwnd == window.identity.hwnd:
+                    logger.info(
+                        "Janela HWND=%s já está conectada; preservando sessão.",
+                        window.identity.hwnd,
+                    )
+                    return
+                # Target changed: revoke previous session before connecting new target
+                self._connected_identity = None
+                self._connected_window = None
+                self._connected_is_validated_game = False
             self._session_generation += 1
             new_gen = self._session_generation
             new_session_id = uuid.uuid4().hex[:12]

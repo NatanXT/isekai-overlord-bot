@@ -29,7 +29,25 @@
 3. **Monitoramento contínuo:** Iniciar monitoramento em `1000 ms`, desconectar o jogo e confirmar parada automática.
 4. **Auditoria:** Gerar pacote ZIP (`.\scripts\export-review.ps1 -Release "R0.1.0-C" -RunChecks`) e confirmar presença de `src/isekai_bot/review/exporter.py` dentro do pacote.
 
-## 7. Roteiro de Homologação Simplificado — R0.1.0-Z.4 (`0.1.0rc5`)
+## 7. Roteiro de Homologação Simplificado — R0.1.0-Z.7 (`0.1.0rc8`)
+1. **Teste 1 — Abertura Direta e Auto-Conexão:** Com o jogo aberto, executar `.\scripts\run.ps1`; confirmar que o bot abre direto na aba **Automação**, conecta automaticamente à janela única válida e carrega o último/único perfil compatível.
+2. **Teste 2 — Calibração Rápida por 7 Telas:** Clicar em **Calibrar jogo** e confirmar as 7 telas agrupadas (*Tela principal*, *Menu Auto* com múltiplos elementos na mesma captura, *Lista de raridades*, *Lista de martelos*, *Equipamento encontrado*, *Equipamento melhor*, *Equipamento inferior*).
+3. **Teste 3 — Forja Única e Ciclo Contínuo Supervisionado:** Escolher raridade, quantidade de martelos e limite total; autorizar em único modal, testar prévia ao vivo sem travar a UI e validar interrupção por `F8`.
+
+## 8. Roteiro Anterior — R0.1.0-Z.6 (`0.1.0rc7`)
+1. **Teste 1 — Conexão e Modo Guiado:** Abrir o bot (`.\scripts\run.ps1`), conectar ao jogo na aba **Automação**, abrir **Calibração visual** (que inicia no **Modo guiado**) e selecionar o perfil diretamente no seletor superior.
+2. **Teste 2 — Captura, Sugestão e Preservação do Elemento:** Na Etapa 1 (**Botão Auto**), testar **Capturar jogo (F9)** e **Contagem (3s)**; clicar em **Sugerir região**, ajustar se necessário, clicar em **Salvar referência** (confirmando que permanece na Etapa 1) e depois **Salvar e avançar** (Etapa 2). No **Laboratório avançado**, salvar 2 amostras consecutivas em `Janela Auto` e confirmar que a seleção não retorna para `Botão Auto`.
+3. **Teste 3 — Reutilização de Captura e Progresso:** Na Etapa 3 (**Seletor de raridade**), clicar em **Reutilizar captura** da janela Auto, salvar e testar **Testar reconhecimento**. Pular a Etapa 8 (**Pular por enquanto**) e reiniciar o bot para confirmar que retoma da última etapa.
+4. **Teste 4 — Integração Automação ↔ Calibração:** Na aba **Automação**, clicar em **Calibrar pendências** e confirmar que abre o **Modo guiado** já na etapa faltante.
+
+## 8. Roteiro Anterior — R0.1.0-Z.5 (`0.1.0rc6`)
+1. **Teste 1 — Conexão Idempotente:** Abrir o bot (`.\scripts\run.ps1`), conectar ao jogo na aba **Automação** via **Detectar / Conectar**, clicar novamente em **Detectar / Conectar** e confirmar que a sessão permanece conectada (sem desconexão forçada); testar **Desconectar** e reconectar.
+2. **Teste 2 — Perfil e Prévia ao Vivo:** Selecionar o perfil `Isekai — Principal` direto na aba **Automação**, expandir **Visualização ao vivo do jogo** e clicar em **Atualizar prévia** (inclusive com sobreposição parcial para validar `PrintWindow` / fallback `MSS`).
+3. **Teste 3 — Testar abertura do Auto:** Marcar a autorização e clicar em **Testar abertura do Auto** (já validado na Z.4; confirmar preservação).
+4. **Teste 4 — Forja Única Supervisionada (Raridade + Martelos):** Escolher raridade, `Quantidade personalizada` reduzida e `Limite total de martelos` explícito, abrir **Iniciar forja** e validar que o seletor contextual e o polling concluem a seleção da raridade e disparam a forja.
+5. **Teste 5 — Modal do Ciclo Contínuo e `F8`:** Clicar em **Ciclo contínuo** e confirmar que o modal exibe todo o texto com rolagem e os botões **Confirmar** / **Cancelar** visíveis e clicáveis; testar parada de emergência `F8` se iniciar ciclo limitado.
+
+## 8. Roteiro Anterior — R0.1.0-Z.4 (`0.1.0rc5`)
 1. **Teste 1 — Conexão e Perfil:** Abrir o bot (`.\scripts\run.ps1`), clicar em **Detectar jogo** na aba **Automação** e confirmar que o perfil `Isekai — Principal` está selecionado.
 2. **Teste 2 — Testar abertura do Auto:** Caso `Testar abertura do Auto` indique pendência, clicar em **Calibrar pendências**, usar o **Assistente guiado** para `Botão Auto` / `Janela Auto`, voltar para **Automação**, marcar a autorização e clicar em **Testar abertura do Auto**.
 3. **Teste 3 — Raridade e Martelos:** Calibrar `Seletor de martelos` e `Lista de martelos` (caso pendentes no perfil atual) e validar o reconhecimento da raridade e da quantidade na aba **Reconhecimento visual**.

@@ -20,4 +20,7 @@ As etapas **R0.1.0-A**, **R0.1.0-B** e **R0.1.0-C** foram homologadas. As etapas
 | **R0.1.0-Z.1** | Correções da auditoria RC1 (assistente, dígitos OpenCV, ciclo, pós-condições) | Implementada e auditada |
 | **R0.1.0-Z.2** | Orçamento total de martelos, deduplicação entre telas, Replay Offline UI, sincronização do assistente e validações finais (`0.1.0rc3`) | Implementada e auditada |
 | **R0.1.0-Z.3** | Estabilização final: validação estrita de limites, reserva de orçamento, restrição do legado e consistência em 2 capturas (`0.1.0rc4`) | Implementada e auditada |
-| **R0.1.0-Z.4** | Desbloqueio operacional: promoção do teste Auto, prontidão objetiva, bloqueio definitivo do caminho legado e roteiro simplificado (`0.1.0rc5`) | **Implementada (pronta para homologação manual do MVP)** |
+| **R0.1.0-Z.4** | Desbloqueio operacional: promoção do teste Auto, prontidão objetiva, bloqueio definitivo do caminho legado e roteiro simplificado (`0.1.0rc5`) | Concluída (validação parcial do usuário aprovou abertura do Auto; pendências tratadas na Z.5) |
+| **R0.1.0-Z.5** | Inteligência visual, conexão idempotente, `PrintWindow` com fallback `MSS`, raridade contextual, modal rolável, `StyledDropdown`, seletor de perfil e prévia ao vivo (`0.1.0rc6`) | Concluída (base da Z.6) |
+| **R0.1.0-Z.6** | Calibração guiada em 12 etapas em PT-BR, fim do reset de elemento, catálogo amigável, reutilização de capturas, sugestão contextual e integração direta (`0.1.0rc7`) | Concluída (base da Z.7) |
+| **R0.1.0-Z.7** | Simplificação radical (Automação como tela inicial, auto-conexão, 7 telas agrupadas, `Z7-01`..`Z7-05` e prévia em background) (`0.1.0rc8`) | **Implementada (pronta para homologação manual do MVP)** |

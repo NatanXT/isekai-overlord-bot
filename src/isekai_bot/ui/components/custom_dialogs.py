@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import customtkinter as ctk
 
 from isekai_bot.ui.components.action_button import ActionButton
@@ -119,20 +121,38 @@ class CustomConfirmDialog(ctk.CTkToplevel):
         self._result: bool | None = None
         self.title(title)
         self.configure(fg_color=tokens.bg_primary)
-        self.resizable(False, False)
+        self.resizable(True, True)
         self.transient(master)
         self.grab_set()
 
         self.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(
+        self.grid_rowconfigure(0, weight=1)
+
+        body = ctk.CTkScrollableFrame(
             self,
+            fg_color=tokens.bg_secondary,
+            border_width=1,
+            border_color=tokens.border,
+            corner_radius=tokens.radius_sm,
+        )
+        body.grid(
+            row=0,
+            column=0,
+            sticky="nsew",
+            padx=tokens.pad_lg,
+            pady=(tokens.pad_lg, tokens.pad_sm),
+        )
+        body.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            body,
             text=message,
             font=(tokens.font_family, tokens.font_size_body),
             text_color=tokens.text_primary,
             justify="left",
-            anchor="w",
-            wraplength=410,
-        ).grid(row=0, column=0, sticky="ew", padx=tokens.pad_lg, pady=tokens.pad_lg)
+            anchor="nw",
+            wraplength=440,
+        ).grid(row=0, column=0, sticky="ew", padx=tokens.pad_md, pady=tokens.pad_md)
 
         btns = ctk.CTkFrame(self, fg_color="transparent")
         btns.grid(row=1, column=0, sticky="e", padx=tokens.pad_lg, pady=(0, tokens.pad_md))
@@ -167,15 +187,22 @@ class CustomConfirmDialog(ctk.CTkToplevel):
                 tokens,
                 command=lambda: self._finish(True),
                 variant="danger" if destructive else "primary",
-                width=110,
+                width=140,
             ).pack(side="left")
 
         self.bind("<Escape>", lambda _e: self._finish(None if three_way else False))
         self.protocol("WM_DELETE_WINDOW", lambda: self._finish(None if three_way else False))
-        _center_on_parent(self, master, 450, 190)
+        line_count = max(3, message.count("\n") + 1 + len(message) // 55)
+        sh = self.winfo_screenheight()
+        dlg_h = min(max(210, 115 + line_count * 22), max(280, sh - 100))
+        _center_on_parent(self, master, 520, dlg_h)
+        self.minsize(420, 200)
+        self.after(10, self.focus_set)
 
     def _finish(self, val: bool | None) -> None:
         self._result = val
+        with contextlib.suppress(Exception):
+            self.grab_release()
         self.destroy()
 
     @classmethod

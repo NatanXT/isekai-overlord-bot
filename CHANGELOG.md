@@ -2,6 +2,33 @@
 
 Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
+## [R0.1.0-Z.7] — 2026-12-21 (Release Candidate 8 — `0.1.0rc8`)
+
+### Simplificado e Corrigido (Recuperação Operacional e Auditoria Z.6)
+- **Experiência inicial direta (`main_window.py`, `calibration_panel.py`, `automation_panel.py`):** Abertura padrão na aba **Automação** com logs recolhidos, conexão automática ao iniciar com janela única válida, carregamento automático do último/único perfil compatível e botão direto **Calibrar jogo**.
+- **Calibração rápida por 7 telas (`guided_wizard.py`, `guided_calibration_view.py`):** `QUICK_SCREEN_STEPS` agrupa múltiplos elementos na mesma captura (*Menu Auto*, *Lista de raridades*, *Equipamento melhor*), exigindo todas as referências obrigatórias da tela para conclusão (`Z7-01`) e permitindo salto direto para qualquer elemento adicional faltante.
+- **Persistência confirmada antes de avançar (`calibration_controller.py`, `guided_calibration_view.py`):** `save_new_reference_async(..., on_completed=...)` cancela se a seleção/imagem mudar e só avança para o próximo elemento/tela após confirmação real da gravação (`Z7-02`).
+- **Segurança visual e captura (`game_state_detector.py`, `screen_capture.py`):** `_inspect_rarity_state()` exige alinhamento espacial abaixo de `forge.rarity_selector` ou `forge.rarity_options_region` (`Z7-03`), e `ScreenCaptureService.capture_window()` rejeita capturas cuja geometria mudou ou que falharam na revalidação pós-captura (`Z7-04`).
+- **Prévia ao vivo em background (`automation_panel.py`):** Captura e reconhecimento executam em `ThreadPoolExecutor` dedicado com proteção contra sobreposição e descarte por geração/perfil/HWND (`Z7-05`).
+- **Mensagens acionáveis (`forge_workflow.py`):** Falhas de confirmação de raridade informam explicitamente em PT-BR que nenhum martelo foi consumido.
+
+## [R0.1.0-Z.6] — 2026-12-21 (Release Candidate 7 — `0.1.0rc7`)
+
+### Adicionado e Corrigido (Calibração Visual Guiada e Simplificação Operacional)
+- **Correção definitiva do reset de elemento (`calibration_panel.py`, `guided_calibration_view.py`):** `_refresh_element_list()` preserva `selected_element_id` independentemente da mudança de contagem (`[N ref]`), `_on_references_updated()` preserva a amostra selecionada e `_on_active_profile_changed()` não sobrescreve o elemento selecionado quando o usuário está no **Laboratório avançado**.
+- **Modo guiado padrão em 12 etapas (`guided_calibration_view.py`, `guided_wizard.py`):** Jornada passo a passo em PT-BR com **Capturar jogo (`F9`)**, contagem regressiva cancelável, **Reutilizar captura**, **Sugerir região** contextual (`SmartCalibrationSuggester.suggest_for_step()`), **Testar reconhecimento**, **Salvar referência** (permanece na etapa), **Salvar e avançar**, **Pular por enquanto** (`SKIPPED`) e persistência do progresso por perfil (`guided_progress.json`).
+- **Catálogo semântico em PT-BR (`catalog.py`, `models.py`):** Nomes amigáveis sem prefixo técnico por padrão no catálogo e instruções de preparação, captura, recorte, estado esperado e critério de validação para cada elemento.
+- **Integração e pendências da auditoria (`main_window.py`, `automation_panel.py`, `historical_capture_dialog.py`, `action_button.py`, `scripts/run.ps1`):** Sincronização compartilhada do perfil ativo com persistência de `last_profile_id`, botão **Calibrar pendências** direcionando para a etapa faltante, prévia ao vivo da Automação com reconhecimento real (`recognize_preview_fn`), remoção dos últimos `CTkOptionMenu` e bootstrap automático no `run.ps1`.
+
+## [R0.1.0-Z.5] — 2026-12-21 (Release Candidate 6 — `0.1.0rc6`)
+
+### Corrigido e Aprimorado (Inteligência Visual, Estabilidade Operacional e UI/UX)
+- **Conexão idempotente e controles diretos (`diagnostics_controller.py`, `automation_panel.py`):** `detect_game_async()` preserva a janela e o `session_id` quando a sessão ativa permanece válida, desconecta e reconecta automaticamente quando a janela anterior é encerrada, e expõe **Detectar / Conectar** e **Desconectar** na aba **Automação**.
+- **Captura resistente à sobreposição (`screen_capture.py`, `image_models.py`, `capture_storage.py`):** Adicionado `Win32PrintWindowBackend` (`PW_RENDERFULLCONTENT`) com fallback transparente para `MssScreenBackend` em caso de falha ou frame preto (`is_frame_black`), registrando `capture_backend` no `CaptureResult` e no manifesto de capturas.
+- **Raridade contextual e polling estabilizado (`game_state_detector.py`, `forge_workflow.py`):** `_inspect_rarity_state()` reconhece lista aberta por múltiplas opções `rarity.*` ou opção posicionada abaixo de `forge.rarity_selector` (sem depender exclusivamente de `forge.rarity_options_region`), acompanhada de polling de 3 capturas em `OPEN_RARITY_SELECTOR` e `SELECT_RARITY`.
+- **Seletor de perfil e prévia ao vivo (`automation_panel.py`, `main_window.py`, `config.py`):** Seletor de perfil na aba **Automação** sincronizado bidirecionalmente com **Calibração visual** (bloqueado durante execução), persistência de `last_profile_id` e prévia ao vivo recolhível com `DetectionOverlay`.
+- **Modais, dropdowns e sugestão de ROIs (`custom_dialogs.py`, `styled_dropdown.py`, `smart_suggester.py`, `calibration_panel.py`):** `CustomConfirmDialog` com `CTkScrollableFrame` e rodapé fixo, `StyledDropdown` em substituição aos menus padrão nas abas principais, e **Sugerir regiões** via contornos OpenCV sem gravação automática.
+
 ## [R0.1.0-Z.4] — 2026-12-20 (Release Candidate 5 — `0.1.0rc5`)
 
 ### Corrigido e Simplificado (Desbloqueio Operacional)

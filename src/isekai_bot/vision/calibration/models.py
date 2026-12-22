@@ -81,6 +81,12 @@ class CatalogElement:
     status: ElementStatus = ElementStatus.PLANNED
     is_custom: bool = False
     supports_polarity: bool = True
+    prep_instruction_pt: str = ""
+    capture_instruction_pt: str = ""
+    crop_instruction_pt: str = ""
+    expected_state_pt: str = ""
+    validation_criteria_pt: str = ""
+    required_context_pt: str = "Opcional"
 
 
 @dataclass(slots=True)

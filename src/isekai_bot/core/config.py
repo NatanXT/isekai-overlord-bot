@@ -73,6 +73,7 @@ class UiSettings:
     window_width: int = 1220
     window_height: int = 820
     max_log_lines: int = 400
+    last_profile_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -248,6 +249,11 @@ class ConfigManager:
                 window_height=_coerce_int(
                     ui_raw.get("window_height"), default_cfg.ui.window_height, minimum=680
                 ),
+                last_profile_id=(
+                    str(ui_raw.get("last_profile_id")).strip() or None
+                    if ui_raw.get("last_profile_id") is not None
+                    else None
+                ),
                 max_log_lines=_coerce_int(
                     ui_raw.get("max_log_lines"), default_cfg.ui.max_log_lines, minimum=50
                 ),
@@ -281,6 +287,11 @@ class ConfigManager:
                 ),
                 window_height=_coerce_int(
                     ui_raw.get("window_height"), default_cfg.ui.window_height, minimum=680
+                ),
+                last_profile_id=(
+                    str(ui_raw.get("last_profile_id")).strip() or None
+                    if ui_raw.get("last_profile_id") is not None
+                    else None
                 ),
                 max_log_lines=_coerce_int(
                     ui_raw.get("max_log_lines"), default_cfg.ui.max_log_lines, minimum=50

@@ -10,6 +10,7 @@ import customtkinter as ctk
 from PIL import Image, ImageTk
 
 from isekai_bot.ui.components.action_button import ActionButton
+from isekai_bot.ui.components.styled_dropdown import StyledDropdown
 from isekai_bot.ui.theme.tokens import ThemeTokens
 from isekai_bot.vision.capture_storage import ManagedCaptureEntry
 
@@ -66,13 +67,13 @@ class HistoricalCaptureDialog(ctk.CTkToplevel):
             command=self._reload_list,
         ).pack(side="left", padx=t.pad_sm, pady=t.pad_xs)
 
-        ctk.CTkOptionMenu(
+        StyledDropdown(
             top,
+            tokens=t,
             variable=self._sort_var,
             values=["Mais recentes", "Mais antigas"],
             command=lambda _v: self._reload_list(),
             width=140,
-            fg_color=t.bg_secondary,
         ).pack(side="left", padx=t.pad_sm, pady=t.pad_xs)
 
         ActionButton(top, "Atualizar", t, command=self._reload_list, width=100).pack(

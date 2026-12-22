@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 
 import customtkinter as ctk
 
@@ -18,9 +19,11 @@ from isekai_bot.platform.windows.window_models import WindowInfo
 from isekai_bot.safety.automation_guard import AutomationAuthorization
 from isekai_bot.ui.components.action_button import ActionButton
 from isekai_bot.ui.components.custom_dialogs import CustomConfirmDialog
+from isekai_bot.ui.components.detection_overlay import DetectionOverlay
 from isekai_bot.ui.components.diagnostic_field import DiagnosticField
 from isekai_bot.ui.components.execution_status import ExecutionStatusCard
 from isekai_bot.ui.components.section_card import SectionCard
+from isekai_bot.ui.components.styled_dropdown import StyledDropdown
 from isekai_bot.ui.controllers.automation_controller import (
     AutomationController,
     AutomationUiCallbacks,
@@ -64,6 +67,11 @@ class AutomationPanel(ctk.CTkFrame):
         on_detect_and_connect: Callable[[], None] | None = None,
         on_rarity_synced: Callable[[str], None] | None = None,
         on_open_calibration: Callable[[], None] | None = None,
+        on_disconnect: Callable[[], None] | None = None,
+        list_profiles: Callable[[], list[CalibrationProfile]] | None = None,
+        on_select_profile: Callable[[str], None] | None = None,
+        capture_preview_fn: Callable[[], tuple[object | None, str]] | None = None,
+        recognize_preview_fn: Callable[[object], object | None] | None = None,
     ) -> None:
         super().__init__(master, fg_color="transparent")
         self._tokens = tokens
@@ -75,6 +83,21 @@ class AutomationPanel(ctk.CTkFrame):
         self._on_detect_and_connect = on_detect_and_connect
         self._on_rarity_synced = on_rarity_synced
         self._on_open_calibration = on_open_calibration
+        self._on_disconnect = on_disconnect
+        self._list_profiles = list_profiles
+        self._on_select_profile = on_select_profile
+        self._capture_preview_fn = capture_preview_fn
+        self._recognize_preview_fn = recognize_preview_fn
+        self._profile_label_to_id: dict[str, str] = {}
+        self._preview_after_id: str | None = None
+        self._preview_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="isekai-prev")
+        self._preview_in_flight = False
+        self._preview_generation = 0
+        self._preview_context_key: tuple[str | None, int | None] = (None, None)
+        self._live_preview_var = ctk.BooleanVar(value=False)
+        self._show_boxes_var = ctk.BooleanVar(value=True)
+        self._show_labels_var = ctk.BooleanVar(value=True)
+        self._profile_var = ctk.StringVar(value="(Nenhum perfil)")
 
         self._rarity_var = ctk.StringVar(value="Lendário")
         self._hammer_strategy_var = ctk.StringVar(value="Máximo disponível")
@@ -165,18 +188,42 @@ class AutomationPanel(ctk.CTkFrame):
         if self._on_detect_and_connect is not None:
             ActionButton(
                 conn_card.body,
-                text="Detectar jogo",
+                text="Detectar / Conectar",
                 tokens=t,
                 command=self._on_detect_and_connect,
-            ).grid(row=1, column=0, sticky="ew", padx=(0, 4))
+            ).grid(row=1, column=0, sticky="ew", padx=(0, 4), pady=(0, t.pad_xs))
+
+        self._btn_disconnect = ActionButton(
+            conn_card.body,
+            text="Desconectar",
+            tokens=t,
+            command=self._on_disconnect_clicked,
+        )
+        self._btn_disconnect.grid(row=1, column=1, sticky="ew", padx=(4, 0), pady=(0, t.pad_xs))
+        self._btn_disconnect.configure(state="disabled")
+
+        ctk.CTkLabel(conn_card.body, text="Perfil:", text_color=t.text_secondary).grid(
+            row=2, column=0, sticky="w", pady=2
+        )
+        self._profile_dropdown = StyledDropdown(
+            conn_card.body,
+            tokens=t,
+            variable=self._profile_var,
+            values=["(Nenhum perfil)"],
+            command=self._on_profile_chosen,
+        )
+        self._profile_dropdown.grid(row=2, column=1, sticky="ew", pady=2)
 
         if self._on_open_calibration is not None:
-            ActionButton(
+            self._btn_calibrate_missing = ActionButton(
                 conn_card.body,
-                text="Calibrar pendências",
+                text="Calibrar jogo",
                 tokens=t,
                 command=self._on_open_calibration,
-            ).grid(row=1, column=1, sticky="ew", padx=(4, 0))
+            )
+            self._btn_calibrate_missing.grid(
+                row=3, column=0, columnspan=2, sticky="ew", pady=(t.pad_xs, 0)
+            )
 
         # 2. Forge configuration
         cfg_card = SectionCard(left_scroll, "Configuração da forja", t)
@@ -186,25 +233,23 @@ class AutomationPanel(ctk.CTkFrame):
         ctk.CTkLabel(cfg_card.body, text="Raridade desejada:", text_color=t.text_secondary).grid(
             row=0, column=0, sticky="w", pady=2
         )
-        ctk.CTkOptionMenu(
+        StyledDropdown(
             cfg_card.body,
+            tokens=t,
             variable=self._rarity_var,
             values=list(_RARITY_LABELS.keys()),
             command=self._on_rarity_selected,
-            fg_color=t.bg_secondary,
-            button_color=t.surface_elevated,
         ).grid(row=0, column=1, sticky="ew", pady=2)
 
         ctk.CTkLabel(
             cfg_card.body, text="Estratégia de martelos:", text_color=t.text_secondary
         ).grid(row=1, column=0, sticky="w", pady=2)
-        ctk.CTkOptionMenu(
+        StyledDropdown(
             cfg_card.body,
+            tokens=t,
             variable=self._hammer_strategy_var,
             values=list(_HAMMER_STRATEGY_LABELS.keys()),
             command=lambda _v: self._sync_custom_qty_state(),
-            fg_color=t.bg_secondary,
-            button_color=t.surface_elevated,
         ).grid(row=1, column=1, sticky="ew", pady=2)
 
         ctk.CTkLabel(
@@ -223,13 +268,12 @@ class AutomationPanel(ctk.CTkFrame):
         ctk.CTkLabel(
             cfg_card.body, text="Política de equipamentos:", text_color=t.text_secondary
         ).grid(row=3, column=0, sticky="w", pady=2)
-        ctk.CTkOptionMenu(
+        StyledDropdown(
             cfg_card.body,
+            tokens=t,
             variable=self._equipment_policy_var,
             values=list(_EQUIPMENT_POLICY_LABELS.keys()),
             command=lambda _v: self.refresh_readiness(),
-            fg_color=t.bg_secondary,
-            button_color=t.surface_elevated,
         ).grid(row=3, column=1, sticky="ew", pady=2)
 
         ctk.CTkLabel(cfg_card.body, text="Máximo de ciclos:", text_color=t.text_secondary).grid(
@@ -382,23 +426,21 @@ class AutomationPanel(ctk.CTkFrame):
         ctk.CTkLabel(self._adv_card.body, text="Estabilização:", text_color=t.text_secondary).grid(
             row=0, column=0, sticky="w", pady=2
         )
-        ctk.CTkOptionMenu(
+        StyledDropdown(
             self._adv_card.body,
+            tokens=t,
             variable=self._delay_var,
             values=["600 ms", "800 ms", "1000 ms"],
-            fg_color=t.bg_secondary,
-            button_color=t.surface_elevated,
         ).grid(row=0, column=1, sticky="ew", pady=2)
 
         ctk.CTkLabel(
             self._adv_card.body, text="Tentativas máx.:", text_color=t.text_secondary
         ).grid(row=1, column=0, sticky="w", pady=2)
-        ctk.CTkOptionMenu(
+        StyledDropdown(
             self._adv_card.body,
+            tokens=t,
             variable=self._retries_var,
             values=["1", "2"],
-            fg_color=t.bg_secondary,
-            button_color=t.surface_elevated,
         ).grid(row=1, column=1, sticky="ew", pady=2)
 
         self._btn_sim_full = ActionButton(
@@ -424,13 +466,52 @@ class AutomationPanel(ctk.CTkFrame):
         self._readiness_items_frame.grid(row=4, column=0, columnspan=2, sticky="ew")
         self._readiness_items_frame.grid_columnconfigure(0, weight=1)
 
-        # Right column: ExecutionStatusCard
+        # Right column: Live Preview + ExecutionStatusCard
         right_scroll = ctk.CTkScrollableFrame(self, fg_color="transparent")
         right_scroll.grid(row=1, column=1, sticky="nsew")
         right_scroll.grid_columnconfigure(0, weight=1)
 
+        preview_card = SectionCard(right_scroll, "Visualização ao vivo do jogo", t)
+        preview_card.grid(row=0, column=0, sticky="ew", pady=(0, t.pad_sm))
+        preview_card.body.grid_columnconfigure(0, weight=1)
+
+        pbar = ctk.CTkFrame(preview_card.body, fg_color="transparent")
+        pbar.grid(row=0, column=0, sticky="ew", pady=(0, t.pad_xs))
+        ctk.CTkCheckBox(
+            pbar,
+            text="Prévia ao vivo",
+            variable=self._live_preview_var,
+            command=self._on_toggle_live_preview,
+        ).pack(side="left", padx=(0, t.pad_sm))
+        ctk.CTkCheckBox(pbar, text="Caixas", variable=self._show_boxes_var).pack(
+            side="left", padx=(0, t.pad_xs)
+        )
+        ctk.CTkCheckBox(pbar, text="Rótulos", variable=self._show_labels_var).pack(
+            side="left", padx=(0, t.pad_xs)
+        )
+        ActionButton(
+            pbar,
+            text="Atualizar prévia",
+            tokens=t,
+            command=self._refresh_live_preview_once,
+            width=125,
+        ).pack(side="right")
+
+        self._preview_meta_label = ctk.CTkLabel(
+            preview_card.body,
+            text="Backend: - | Resolução: - | Atualizado: -",
+            font=(t.font_family, t.font_size_small),
+            text_color=t.text_secondary,
+            anchor="w",
+        )
+        self._preview_meta_label.grid(row=1, column=0, sticky="ew", pady=(0, t.pad_xs))
+
+        self._live_overlay = DetectionOverlay(preview_card.body, t)
+        self._live_overlay.configure(height=210)
+        self._live_overlay.grid(row=2, column=0, sticky="ew")
+
         self._status_card = ExecutionStatusCard(right_scroll, t)
-        self._status_card.grid(row=0, column=0, sticky="nsew")
+        self._status_card.grid(row=1, column=0, sticky="nsew")
 
     def _toggle_advanced(self) -> None:
         self._advanced_open = not self._advanced_open
@@ -485,14 +566,141 @@ class AutomationPanel(ctk.CTkFrame):
         self._controller.reset_emergency_stop()
         self.refresh_readiness()
 
+    def _on_disconnect_clicked(self) -> None:
+        if callable(self._on_disconnect):
+            self._on_disconnect()
+        self.revoke_real_authorization("Conexão encerrada; autorização real revogada.")
+
+    def _on_profile_chosen(self, label: str) -> None:
+        if self._controller.is_running:
+            self._on_toast(
+                "Não é possível trocar o perfil durante execução em andamento.", "warning"
+            )
+            self.refresh_readiness()
+            return
+        pid = self._profile_label_to_id.get(label)
+        if pid and callable(self._on_select_profile):
+            self._on_select_profile(pid)
+            self.refresh_readiness()
+
+    def _on_toggle_live_preview(self) -> None:
+        if self._preview_after_id is not None:
+            self.after_cancel(self._preview_after_id)
+            self._preview_after_id = None
+        if self._live_preview_var.get():
+            self._refresh_live_preview_once()
+            self._schedule_live_preview()
+
+    def _schedule_live_preview(self) -> None:
+        if not self._live_preview_var.get():
+            return
+        self._preview_after_id = self.after(1200, self._on_live_preview_tick)
+
+    def _on_live_preview_tick(self) -> None:
+        self._preview_after_id = None
+        if not self._live_preview_var.get():
+            return
+        self._refresh_live_preview_once()
+        self._schedule_live_preview()
+
+    def _refresh_live_preview_once(self) -> None:
+        if not callable(self._capture_preview_fn) or self._preview_in_flight:
+            return
+        prof = self._get_active_profile()
+        win = self._get_connected_window()
+        expected_pid = prof.profile_id if prof is not None else None
+        expected_hwnd = win.identity.hwnd if win is not None else None
+        gen = self._preview_generation
+        self._preview_in_flight = True
+
+        def _worker() -> None:
+            cap = None
+            err = ""
+            snap = None
+            try:
+                cap, err = self._capture_preview_fn()
+                if (
+                    cap is not None
+                    and getattr(cap, "is_success", False)
+                    and callable(self._recognize_preview_fn)
+                ):
+                    snap = self._recognize_preview_fn(cap)
+            except Exception as exc:
+                err = str(exc)
+
+            def _apply() -> None:
+                self._preview_in_flight = False
+                if not self.winfo_exists() or gen != self._preview_generation:
+                    return
+                cur_p = self._get_active_profile()
+                cur_w = self._get_connected_window()
+                if (cur_p.profile_id if cur_p else None) != expected_pid or (
+                    cur_w.identity.hwnd if cur_w else None
+                ) != expected_hwnd:
+                    return
+                if cap is None or not getattr(cap, "is_success", False):
+                    self._preview_meta_label.configure(
+                        text=f"Prévia indisponível: {err or 'conecte ao jogo'}",
+                        text_color=self._tokens.warning,
+                    )
+                    return
+                backend = getattr(cap, "capture_backend", "MSS")
+                ts = cap.timestamp.strftime("%H:%M:%S")
+                state_txt = f" | Tela: {snap.state.value}" if snap is not None else ""
+                self._preview_meta_label.configure(
+                    text=(f"Backend: {backend} | {cap.width}x{cap.height}{state_txt} | {ts}"),
+                    text_color=self._tokens.text_secondary,
+                )
+                self._live_overlay.render_frame(
+                    cap.image_bgr,
+                    snapshot=snap,
+                    show_boxes=self._show_boxes_var.get(),
+                    show_labels=self._show_labels_var.get(),
+                )
+
+            try:
+                if self.winfo_exists():
+                    self.after(0, _apply)
+                else:
+                    self._preview_in_flight = False
+            except Exception:
+                self._preview_in_flight = False
+
+        self._preview_executor.submit(_worker)
+
     def refresh_readiness(self) -> None:
         profile = self._get_active_profile()
         win = self._get_connected_window()
+        ctx_key = (
+            profile.profile_id if profile is not None else None,
+            win.identity.hwnd if win is not None else None,
+        )
+        if ctx_key != self._preview_context_key:
+            self._preview_context_key = ctx_key
+            self._preview_generation += 1
+        if callable(self._list_profiles):
+            profiles = [p for p in self._list_profiles() if not p.archived]
+            self._profile_label_to_id = {
+                f"{p.name} ({p.client_width}x{p.client_height})": p.profile_id for p in profiles
+            }
+            vals = list(self._profile_label_to_id.keys()) or ["(Nenhum perfil)"]
+            self._profile_dropdown.configure(values=vals)
+            if profile is not None:
+                lbl = f"{profile.name} ({profile.client_width}x{profile.client_height})"
+                if lbl in self._profile_label_to_id:
+                    self._profile_var.set(lbl)
+            elif vals:
+                self._profile_var.set(vals[0])
+        dpi_info = f" | DPI={win.monitor.dpi_x}" if (win and win.monitor) else ""
         self._conn_summary_label.configure(
             text=(
-                f"Jogo: {'Conectado (' + win.title + ')' if win else 'Desconectado'} | "
+                f"Jogo: {'Conectado (' + win.title + dpi_info + ')' if win else 'Desconectado'} | "
                 f"Perfil: {profile.name if profile else '(Nenhum)'}"
             )
+        )
+        self._btn_disconnect.configure(state="normal" if win is not None else "disabled")
+        self._profile_dropdown.configure(
+            state="disabled" if self._controller.is_running else "normal"
         )
         self._status_card.update_context(
             connected=win is not None,

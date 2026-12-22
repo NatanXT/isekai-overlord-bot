@@ -111,7 +111,7 @@ class MainWindow(ctk.CTk):
         self._controller.register_own_hwnd(self.winfo_id())
         self._on_state_changed(self._controller.state, "Aguardando seleção de janela.")
         self._poll_queues()
-        self._controller.refresh_windows_async(game_only=True)
+        self._controller.detect_game_async(auto_connect_single=True)
         self._controller.refresh_storage_async()
 
     def _configure_window(self) -> None:
@@ -160,6 +160,8 @@ class MainWindow(ctk.CTk):
         self._build_logs_section(t)
         self._build_footer(t)
         self._toasts = ToastManager(self, t)
+        self._tabs.set("Automação")
+        self._log_panel.set_collapsed(True)
 
     def _build_header(self, t) -> None:
         header = ctk.CTkFrame(
@@ -445,6 +447,20 @@ class MainWindow(ctk.CTk):
             on_return_to_automation=lambda: (
                 self._tabs.set("Automação") if hasattr(self, "_tabs") else None
             ),
+            is_automation_running=lambda: (
+                self._automation_controller.is_running
+                if self._automation_controller is not None
+                else False
+            ),
+            capture_live_with_reason=self._controller.capture_live_frame_with_reason,
+            recognition_service=(
+                self._recognition_controller.recognition_service
+                if self._recognition_controller is not None
+                else None
+            ),
+            on_profile_changed_external=self._on_shared_profile_changed,
+            journey_progress_file=self._controller.paths.metadata_dir / "guided_progress.json",
+            initial_profile_id=self._controller.config.ui.last_profile_id,
         )
         self._calibration_panel.grid(row=0, column=0, sticky="nsew")
 
@@ -507,17 +523,106 @@ class MainWindow(ctk.CTk):
                 else None
             ),
             on_toast=lambda m, lvl: self._toasts.show(m, lvl),
-            on_detect_and_connect=self._controller.detect_game_async,
+            on_detect_and_connect=lambda: self._controller.detect_game_async(
+                auto_connect_single=True
+            ),
+            on_disconnect=self._controller.disconnect,
+            list_profiles=lambda: (
+                self._calibration_controller.service.profiles_repo.list_profiles()
+            ),
+            on_select_profile=lambda pid: (
+                self._calibration_controller.set_active_profile(
+                    pid, self._controller.connected_window
+                ),
+                setattr(self._controller.config.ui, "last_profile_id", pid),
+            ),
+            capture_preview_fn=self._capture_automation_preview,
             on_rarity_synced=lambda lbl: (
                 self._recognition_panel.set_selected_rarity_label(lbl)
                 if hasattr(self, "_recognition_panel")
                 else None
             ),
-            on_open_calibration=lambda: (
-                self._tabs.set("Calibração visual") if hasattr(self, "_tabs") else None
-            ),
+            on_open_calibration=self._open_calibration_for_missing,
+            recognize_preview_fn=self._recognize_automation_preview,
         )
         self._automation_panel.grid(row=0, column=0, sticky="nsew")
+
+    def _recognize_automation_preview(self, cap) -> object | None:
+        if self._recognition_controller is None or self._calibration_controller is None:
+            return None
+        prof = self._calibration_controller.active_profile
+        if prof is None:
+            return None
+        try:
+            rarity_id = (
+                self._automation_panel.get_desired_rarity_id()
+                if hasattr(self, "_automation_panel")
+                else "rarity.legendary"
+            )
+            return self._recognition_controller.state_detector.detect_state(
+                prof,
+                cap.image_bgr,
+                desired_rarity_id=rarity_id,
+                session_id=(cap.window_identity.session_id if cap.window_identity else "") or "",
+            )
+        except Exception:
+            return None
+
+    def _on_shared_profile_changed(self, profile) -> None:
+        if profile is not None:
+            self._controller.config.ui.last_profile_id = profile.profile_id
+            with contextlib.suppress(Exception):
+                self._controller._config_manager.save(self._controller.config)
+        if hasattr(self, "_automation_panel"):
+            self._automation_panel.refresh_readiness()
+
+    def _open_calibration_for_missing(self) -> None:
+        if hasattr(self, "_tabs"):
+            self._tabs.set("Calibração visual")
+        if not hasattr(self, "_calibration_panel") or self._calibration_controller is None:
+            return
+        prof = self._calibration_controller.active_profile
+        from isekai_bot.vision.calibration.guided_wizard import GuidedCalibrationWizard
+
+        wizard = GuidedCalibrationWizard(
+            self._calibration_controller.service.catalog,
+            templates_dir=self._calibration_controller.service._paths.calibration_templates_dir,
+        )
+        desired_rarity = (
+            self._automation_panel.get_desired_rarity_id()
+            if hasattr(self, "_automation_panel")
+            else None
+        )
+        policy = (
+            self._automation_panel.get_equipment_policy()
+            if hasattr(self, "_automation_panel")
+            else None
+        )
+        step = wizard.next_step(
+            prof,
+            desired_rarity_id=desired_rarity,
+            equipment_policy=str(getattr(policy, "value", policy)) if policy is not None else None,
+        )
+        if step is not None:
+            self._calibration_panel.open_guided_step_for_element(step.element_id)
+        if self._controller.connected_window is not None:
+            bgr, _reason, _bk = self._controller.capture_live_frame_with_reason()
+            if bgr is not None:
+                self._calibration_controller.load_live_capture(
+                    bgr, "Captura diagnóstica da Automação"
+                )
+
+    def _capture_automation_preview(self) -> tuple[object | None, str]:
+        ident = self._controller.connected_identity
+        if ident is None:
+            return (None, "Jogo desconectado.")
+        try:
+            cap = self._controller._capture_service.capture_window(
+                self._controller._window_manager, ident
+            )
+            return (cap, "")
+        except Exception as exc:
+            return (None, str(exc))
 
     def _build_storage_tab(self, parent: ctk.CTkFrame, t) -> None:
         parent.grid_columnconfigure((0, 1), weight=1)

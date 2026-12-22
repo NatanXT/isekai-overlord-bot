@@ -40,6 +40,11 @@ class ActionButton(ctk.CTkButton):
 
     def configure(self, require_redraw: bool = False, **kwargs: Any) -> None:
         """Visually dim button background when disabled so inactive controls never look active."""
+        if "variant" in kwargs:
+            variant = str(kwargs.pop("variant"))
+            self._active_fg, self._active_hover = self._resolve_colors(self._tokens, variant)
+            kwargs.setdefault("fg_color", self._active_fg)
+            kwargs.setdefault("hover_color", self._active_hover)
         if "state" in kwargs:
             if kwargs["state"] == "disabled":
                 kwargs.setdefault("fg_color", self._tokens.disabled_bg)

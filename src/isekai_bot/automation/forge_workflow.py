@@ -646,55 +646,78 @@ class ForgeWorkflowEngine:
                             WorkflowState.COMPLETED,
                             "Simulação parcial concluída: abriria o seletor de raridade.",
                         )
-                    time.sleep(self._stabilization_delay_s)
-                    snap, cap_ts, win, err = self._capture_and_detect(profile, desired_rarity_id)
-                    if snap is None:
-                        return _emit(WorkflowState.ERROR, err)
-                    r_res = snap.rarity_result
+                    for _poll in range(3):
+                        if self._stopped or self._emergency_stop.is_triggered:
+                            return _emit(WorkflowState.STOPPED, "Execução interrompida.")
+                        time.sleep(self._stabilization_delay_s)
+                        snap, cap_ts, win, err = self._capture_and_detect(
+                            profile, desired_rarity_id
+                        )
+                        if snap is None:
+                            return _emit(WorkflowState.ERROR, err)
+                        r_res = snap.rarity_result
+                        if r_res is not None and r_res.state in (
+                            RaritySelectorState.DESIRED_AVAILABLE,
+                            RaritySelectorState.DESIRED_SELECTED,
+                        ):
+                            break
 
-                if (
-                    r_res is None
-                    or r_res.state != RaritySelectorState.DESIRED_AVAILABLE
-                    or r_res.option_box is None
-                ):
-                    steps["select_rarity"] = StepStatus.INCONCLUSIVE
-                    return _emit(
-                        WorkflowState.PAUSED,
-                        r_res.reason if r_res else "Raridade desejada não localizada na lista.",
+                if r_res is not None and r_res.state == RaritySelectorState.DESIRED_SELECTED:
+                    steps["select_rarity"] = StepStatus.CONFIRMED
+                    steps["confirm_rarity"] = StepStatus.CONFIRMED
+                else:
+                    if (
+                        r_res is None
+                        or r_res.state != RaritySelectorState.DESIRED_AVAILABLE
+                        or r_res.option_box is None
+                    ):
+                        steps["select_rarity"] = StepStatus.INCONCLUSIVE
+                        return _emit(
+                            WorkflowState.PAUSED,
+                            r_res.reason if r_res else "Raridade desejada não localizada na lista.",
+                        )
+
+                    _emit(
+                        WorkflowState.SELECTING_RARITY,
+                        f"Selecionando '{r_res.desired_rarity_label}'...",
                     )
-
-                _emit(
-                    WorkflowState.SELECTING_RARITY,
-                    f"Selecionando '{r_res.desired_rarity_label}'...",
-                )
-                ok, msg = _dispatch_click(
-                    AutomationActionType.SELECT_RARITY,
-                    desired_rarity_id,
-                    snap,
-                    cap_ts,
-                    win,
-                    f"Selecionar raridade {r_res.desired_rarity_label}.",
-                    "Raridade selecionada.",
-                )
-                if not ok:
-                    steps["select_rarity"] = StepStatus.FAILED
-                    return _emit(WorkflowState.ERROR, msg)
-
-                time.sleep(self._stabilization_delay_s)
-                _emit(WorkflowState.VERIFYING_RARITY, "Confirmando raridade selecionada...")
-                snap, cap_ts, win, err = self._capture_and_detect(profile, desired_rarity_id)
-                if snap is None or snap.rarity_result is None:
-                    steps["confirm_rarity"] = StepStatus.INCONCLUSIVE
-                    return _emit(WorkflowState.PAUSED, err or "Falha ao confirmar raridade.")
-                recognized_rarity = snap.rarity_result.state.value
-                if snap.rarity_result.state != RaritySelectorState.DESIRED_SELECTED:
-                    steps["confirm_rarity"] = StepStatus.INCONCLUSIVE
-                    return _emit(
-                        WorkflowState.PAUSED,
-                        f"Raridade não confirmada como selecionada ({recognized_rarity}).",
+                    ok, msg = _dispatch_click(
+                        AutomationActionType.SELECT_RARITY,
+                        desired_rarity_id,
+                        snap,
+                        cap_ts,
+                        win,
+                        f"Selecionar raridade {r_res.desired_rarity_label}.",
+                        "Raridade selecionada.",
                     )
-                steps["select_rarity"] = StepStatus.CONFIRMED
-                steps["confirm_rarity"] = StepStatus.CONFIRMED
+                    if not ok:
+                        steps["select_rarity"] = StepStatus.FAILED
+                        return _emit(WorkflowState.ERROR, msg)
+
+                    _emit(WorkflowState.VERIFYING_RARITY, "Confirmando raridade selecionada...")
+                    for _poll in range(3):
+                        if self._stopped or self._emergency_stop.is_triggered:
+                            return _emit(WorkflowState.STOPPED, "Execução interrompida.")
+                        time.sleep(self._stabilization_delay_s)
+                        snap, cap_ts, win, err = self._capture_and_detect(
+                            profile, desired_rarity_id
+                        )
+                        if snap is None or snap.rarity_result is None:
+                            steps["confirm_rarity"] = StepStatus.INCONCLUSIVE
+                            return _emit(
+                                WorkflowState.PAUSED, err or "Falha ao confirmar raridade."
+                            )
+                        recognized_rarity = snap.rarity_result.state.value
+                        if snap.rarity_result.state == RaritySelectorState.DESIRED_SELECTED:
+                            break
+                    if snap.rarity_result.state != RaritySelectorState.DESIRED_SELECTED:
+                        steps["confirm_rarity"] = StepStatus.INCONCLUSIVE
+                        return _emit(
+                            WorkflowState.PAUSED,
+                            f"Não consegui confirmar que a raridade {snap.rarity_result.desired_rarity_label} foi selecionada. Nenhum martelo foi consumido.",
+                        )
+                    steps["select_rarity"] = StepStatus.CONFIRMED
+                    steps["confirm_rarity"] = StepStatus.CONFIRMED
         else:
             steps["select_rarity"] = StepStatus.CONFIRMED
             steps["confirm_rarity"] = StepStatus.CONFIRMED

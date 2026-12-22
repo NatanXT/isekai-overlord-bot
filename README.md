@@ -2,9 +2,29 @@
 
 Aplicação desktop independente para diagnóstico visual, gerenciamento seguro de capturas e futura automação configurável do jogo **Isekai: Waifu Overlord** (Steam) no Windows 11.
 
-> **Versão atual:** `R0.1.0-Z.4 — Release Candidate 5` (pacote `0.1.0rc5`) — **Desbloqueio Operacional, Simplificação da Jornada e Homologação do MVP**
+> **Versão atual:** `R0.1.0-Z.7 — Release Candidate 8` (pacote `0.1.0rc8`) — **Simplificação Radical e Recuperação Operacional do MVP**
 
 Consulte o [Guia Rápido do Usuário](docs/USER_GUIDE.md) para configuração passo a passo.
+
+## Novidades da R0.1.0-Z.7 (`0.1.0rc8`)
+- **Tela inicial simplificada (`MainWindow`, `CalibrationPanel`):** A aplicação abre diretamente na aba **Automação** (com logs recolhidos por padrão), realiza conexão automática na inicialização quando há uma única janela válida do jogo e carrega automaticamente o último perfil (ou o único perfil ativo).
+- **Calibração rápida por 7 telas (`QUICK_SCREEN_STEPS`, `GuidedCalibrationView`):** Substitui as 12 etapas isoladas por 7 telas agrupadas (*Tela principal*, *Menu Auto*, *Lista de raridades*, *Lista de martelos*, *Equipamento encontrado*, *Equipamento melhor*, *Equipamento inferior*), permitindo calibrar múltiplos elementos na mesma captura sem exigir novas capturas por elemento.
+- **Correções da auditoria Z.6 (`Z7-01` .. `Z7-05`):** Conclusão de etapa somente após todos os elementos da tela estarem válidos e navegação direta para elementos adicionais (`Z7-01`); salvamento com confirmação efetiva de persistência antes de avançar (`Z7-02`); verificação espacial estrita de lista de raridades aberta sem falsos positivos globais (`Z7-03`); rejeição de capturas com geometria alterada ou falha na revalidação pós-captura (`Z7-04`); e prévia ao vivo em thread de fundo sem bloquear a UI e com descarte de quadros obsoletos (`Z7-05`).
+- **Mensagens acionáveis na forja (`ForgeWorkflowEngine`):** Erros de confirmação de raridade exibem mensagens claras em PT-BR indicando que nenhum martelo foi consumido.
+
+## Novidades da R0.1.0-Z.6 (`0.1.0rc7`)
+- **Dois modos na calibração (`CalibrationPanel`, `GuidedCalibrationView`):** Novo **Modo guiado** como padrão (12 etapas em PT-BR com captura imediata/`F9`, contagem regressiva, reutilização de capturas, sugestão contextual de ROIs e teste de reconhecimento na captura atual), preservando integralmente o **Laboratório avançado**.
+- **Fim do reset para Botão Auto (`CAL-02`):** `_refresh_element_list()` e `_on_references_updated()` preservam o elemento e a amostra selecionados após salvar múltiplas referências, e o catálogo exibe nomes amigáveis em PT-BR por padrão.
+- **Catálogo semântico em PT-BR (`ElementCatalog`):** Metadados completos (`prep_instruction_pt`, `capture_instruction_pt`, `crop_instruction_pt`, `expected_state_pt`, `validation_criteria_pt`) preservando os IDs existentes.
+- **Progresso persistido e integração Automação ↔ Calibração (`GuidedJourneyManager`, `MainWindow`):** Progresso salvo em `guided_progress.json`, prontidão separada por funcionalidade, direcionamento direto de **Calibrar pendências** para a etapa pendente, prévia ao vivo com `DetectionOverlay` real e substituição dos `CTkOptionMenu` restantes por `StyledDropdown`.
+- **Bootstrap automático (`scripts/run.ps1`):** Invocação automática de `setup.ps1` quando `.venv` ou dependências estiverem ausentes.
+
+## Novidades da R0.1.0-Z.5 (`0.1.0rc6`)
+- **Conexão idempotente e direta (`DiagnosticsController`, `AutomationPanel`):** **Detectar / Conectar** não desconecta mais uma sessão válida existente (preservando `session_id`, perfil e autorizações); reconecta automaticamente se a janela anterior foi fechada e permite **Desconectar** direto pela aba **Automação**.
+- **Captura resiliente à sobreposição (`Win32PrintWindowBackend`):** `ScreenCaptureService` utiliza `PrintWindow` (`PW_RENDERFULLCONTENT`) por padrão com fallback automático para `MSS` quando a captura vier preta/inválida, além de validação explícita contra frames totalmente pretos (`is_frame_black`).
+- **Seletor de perfil e visualização ao vivo na aba Automação (`AutomationPanel`, `MainWindow`):** Dropdown de perfil sincronizado com `Calibração visual` e persistido (`UiSettings.last_profile_id`), além de painel recolhível **Visualização ao vivo do jogo** com `DetectionOverlay` e botão manual **Atualizar prévia**.
+- **Reconhecimento contextual de raridade (`GameStateDetector`, `ForgeWorkflowEngine`):** Detecção de lista de raridades aberta mesmo sem template estático `forge.rarity_options_region` (via múltiplas opções `rarity.*` ou opção abaixo do seletor) e polling estabilizado (3 leituras) após abrir ou selecionar raridade.
+- **UI/UX unificada e calibração assistida (`StyledDropdown`, `CustomConfirmDialog`, `SmartCalibrationSuggester`):** Substituição dos menus nativos por `StyledDropdown` tematizado, modal de confirmação com corpo rolável e altura dinâmica (corrigindo corte de botões no ciclo contínuo) e botão **Sugerir regiões** na calibração sem salvamento automático.
 
 ## Novidades da R0.1.0-Z.1
 - **Assistente guiado corrigido (`GuidedCalibrationWizard` / `CalibrationPanel`):** Chamada corrigida com suporte a raridade configurada, detecção de referências inválidas/PNG ausente, proteção contra perda de alterações não salvas e instruções em PT-BR.

@@ -605,11 +605,18 @@ class CalibrationController:
         self._notify(f"ROI operacional salva para '{self._selected_element_id}'.", "success")
         return True
 
-    def save_new_reference_async(self, notes: str, polarity: SamplePolarity) -> None:
+    def save_new_reference_async(
+        self,
+        notes: str,
+        polarity: SamplePolarity,
+        on_completed: Callable[[bool, str], None] | None = None,
+    ) -> None:
         with self._lock:
             ok, msg = self._validate_ready_to_save_unlocked()
             if not ok or self._closing:
                 self._notify(msg, "warning")
+                if callable(on_completed):
+                    self._post_ui(lambda m=msg: on_completed(False, m))
                 return
             assert self._active_profile is not None
             assert self._selected_element_id is not None
@@ -641,6 +648,7 @@ class CalibrationController:
             gen,
             img_rev,
             roi_rev,
+            on_completed,
         )
 
     def _run_save_new_reference(
@@ -657,6 +665,7 @@ class CalibrationController:
         gen: int,
         img_rev: int,
         roi_rev: int,
+        on_completed: Callable[[bool, str], None] | None = None,
     ) -> None:
         try:
             with self._lock:
@@ -666,6 +675,13 @@ class CalibrationController:
                     or self._image_revision != img_rev
                     or self._roi_revision != roi_rev
                 ):
+                    if callable(on_completed) and not self._closing:
+                        self._post_ui(
+                            lambda: on_completed(
+                                False,
+                                "Salvamento cancelado: a seleção ou imagem foi alterada.",
+                            )
+                        )
                     return
             ref = self._service.save_new_reference(
                 profile=profile,
@@ -688,16 +704,27 @@ class CalibrationController:
                     or self._image_revision != img_rev
                     or self._roi_revision != roi_rev
                 ):
+                    if callable(on_completed) and not self._closing:
+                        self._post_ui(
+                            lambda: on_completed(
+                                False,
+                                "Salvamento descartado: a seleção foi alterada durante a gravação.",
+                            )
+                        )
                     return
                 self._unsaved_changes = False
+            ok_msg = f"Nova amostra salva ({ref.width}x{ref.height}): {ref.friendly_name}"
             self._set_state(CalibrationState.PROFILE_LOADED, f"Amostra salva: {ref.friendly_name}")
-            self._notify(
-                f"Nova amostra salva ({ref.width}x{ref.height}): {ref.friendly_name}", "success"
-            )
+            self._notify(ok_msg, "success")
             self._emit_references()
+            if callable(on_completed):
+                self._post_ui(lambda m=ok_msg: on_completed(True, m))
         except Exception as exc:
+            err_msg = f"Falha ao salvar amostra: {exc}"
             self._set_state(CalibrationState.ERROR, f"Erro ao salvar amostra: {exc}")
-            self._notify(f"Falha ao salvar amostra: {exc}", "error")
+            self._notify(err_msg, "error")
+            if callable(on_completed):
+                self._post_ui(lambda m=err_msg: on_completed(False, m))
 
     def update_reference(
         self,

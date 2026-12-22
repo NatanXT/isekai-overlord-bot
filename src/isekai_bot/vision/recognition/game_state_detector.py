@@ -276,8 +276,35 @@ class GameStateDetector:
             if opts_res is not None and opts_res.status == RecognitionStatus.DETECTED
             else None
         )
-        opts_open = opts_box is not None
-        is_open = opts_open
+        detected_rarities = [
+            (eid, r.detected_box)
+            for eid, r in results.items()
+            if eid.startswith("rarity.")
+            and r.status == RecognitionStatus.DETECTED
+            and r.detected_box is not None
+        ]
+        # Z7-03: Never infer open dropdown from global rarity detections without spatial alignment
+        stacked_below = [
+            (eid, db)
+            for eid, db in detected_rarities
+            if selector_box is not None
+            and db.y >= selector_box.y + selector_box.height - 6
+            and abs(db.x - selector_box.x) <= max(selector_box.width, 160)
+        ]
+        is_open = opts_box is not None or len(stacked_below) >= 2
+        if (
+            not is_open
+            and selector_box is not None
+            and selected_rarity_element_id
+            and (desired_cand := results.get(selected_rarity_element_id)) is not None
+            and desired_cand.status == RecognitionStatus.DETECTED
+            and desired_cand.detected_box is not None
+        ):
+            db = desired_cand.detected_box
+            if db.y > selector_box.y + selector_box.height - 4 and abs(
+                db.x - selector_box.x
+            ) <= max(selector_box.width, 160):
+                is_open = True
 
         if not selected_rarity_element_id:
             if is_open:
@@ -457,8 +484,8 @@ class GameStateDetector:
         for ref in profile.references.values():
             if (
                 ref.element_id.startswith("forge.hammer_option_")
-                and ref.element_id not in elements_to_inspect
-            ):
+                or ref.element_id.startswith("rarity.")
+            ) and ref.element_id not in elements_to_inspect:
                 elements_to_inspect.append(ref.element_id)
 
         results = self._recognition.recognize_elements(

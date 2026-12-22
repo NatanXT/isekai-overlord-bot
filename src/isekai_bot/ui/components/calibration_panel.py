@@ -16,13 +16,18 @@ from isekai_bot.platform.windows.window_models import WindowInfo
 from isekai_bot.ui.components.action_button import ActionButton
 from isekai_bot.ui.components.calibration_canvas import CalibrationCanvas
 from isekai_bot.ui.components.custom_dialogs import CustomConfirmDialog, CustomInputDialog
+from isekai_bot.ui.components.guided_calibration_view import GuidedCalibrationView
 from isekai_bot.ui.components.historical_capture_dialog import HistoricalCaptureDialog
+from isekai_bot.ui.components.styled_dropdown import StyledDropdown
 from isekai_bot.ui.controllers.calibration_controller import (
     CalibrationController,
     CalibrationUiCallbacks,
 )
 from isekai_bot.ui.theme.tokens import ThemeTokens
-from isekai_bot.vision.calibration.guided_wizard import GuidedCalibrationWizard
+from isekai_bot.vision.calibration.guided_wizard import (
+    GuidedCalibrationWizard,
+    GuidedJourneyManager,
+)
 from isekai_bot.vision.calibration.models import (
     COMPATIBILITY_LABELS_PT_BR,
     POLARITY_LABELS_PT_BR,
@@ -32,8 +37,10 @@ from isekai_bot.vision.calibration.models import (
     ElementReference,
     SamplePolarity,
 )
+from isekai_bot.vision.calibration.smart_suggester import SmartCalibrationSuggester
 from isekai_bot.vision.calibration.validation import CompatibilityReport
 from isekai_bot.vision.capture_storage import ManagedCaptureEntry
+from isekai_bot.vision.recognition.recognition_service import RecognitionService
 
 _PT_TO_POLARITY: dict[str, SamplePolarity] = {v: k for k, v in POLARITY_LABELS_PT_BR.items()}
 
@@ -54,6 +61,12 @@ class CalibrationPanel(ctk.CTkFrame):
         get_desired_rarity_id: Callable[[], str | None] | None = None,
         get_equipment_policy: Callable[[], object] | None = None,
         on_return_to_automation: Callable[[], None] | None = None,
+        is_automation_running: Callable[[], bool] | None = None,
+        capture_live_with_reason: Callable[[], tuple[np.ndarray | None, str, str]] | None = None,
+        recognition_service: RecognitionService | None = None,
+        on_profile_changed_external: Callable[[CalibrationProfile | None], None] | None = None,
+        journey_progress_file: Path | None = None,
+        initial_profile_id: str | None = None,
     ) -> None:
         super().__init__(master, fg_color="transparent")
         self._tokens = tokens
@@ -66,7 +79,20 @@ class CalibrationPanel(ctk.CTkFrame):
         self._get_desired_rarity_id = get_desired_rarity_id
         self._get_equipment_policy = get_equipment_policy
         self._on_return_to_automation = on_return_to_automation
-        self._resolve_capture_path = resolve_capture_path
+        self._is_automation_running = is_automation_running
+        self._capture_live_with_reason = capture_live_with_reason
+        self._recognition_service = recognition_service
+        self._on_profile_changed_external = on_profile_changed_external
+        self._initial_profile_id = initial_profile_id
+        self._initial_profile_applied = False
+        self._show_technical_ids = False
+        self._calibration_mode = "guided"
+        self._cached_profiles: list[CalibrationProfile] = []
+        self._journey_manager = GuidedJourneyManager(
+            progress_file=journey_progress_file,
+            catalog=self._ctrl.service.catalog,
+            templates_dir=self._ctrl.service._paths.calibration_templates_dir,
+        )
 
         self._profile_map: dict[str, CalibrationProfile] = {}
         self._profile_var = ctk.StringVar(value="Nenhum perfil")
@@ -112,13 +138,67 @@ class CalibrationPanel(ctk.CTkFrame):
 
     def _build_layout(self) -> None:
         t = self._tokens
-        self.grid_columnconfigure(1, weight=3)
-        self.grid_columnconfigure(2, weight=2)
+        self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
+
+        # Mode Switcher Bar (Modo guiado padrão | Laboratório avançado)
+        mode_bar = ctk.CTkFrame(
+            self,
+            fg_color=t.bg_secondary,
+            corner_radius=t.radius_sm,
+            border_width=1,
+            border_color=t.border,
+        )
+        mode_bar.grid(row=0, column=0, sticky="ew", pady=(0, t.pad_xs))
+
+        self._btn_mode_guided = ActionButton(
+            mode_bar,
+            "Modo guiado",
+            t,
+            command=lambda: self.set_calibration_mode("guided"),
+            variant="primary",
+            width=125,
+        )
+        self._btn_mode_guided.pack(side="left", padx=(t.pad_xs, 2), pady=t.pad_xs)
+
+        self._btn_mode_advanced = ActionButton(
+            mode_bar,
+            "Laboratório avançado",
+            t,
+            command=lambda: self.set_calibration_mode("advanced"),
+            variant="secondary",
+            width=155,
+        )
+        self._btn_mode_advanced.pack(side="left", padx=2, pady=t.pad_xs)
+
+        self._guided_view = GuidedCalibrationView(
+            self,
+            tokens=t,
+            controller=self._ctrl,
+            journey_manager=self._journey_manager,
+            notify_toast=self._notify_toast,
+            get_connected_window=self._get_connected_window,
+            capture_live_with_reason=self._capture_live_with_reason,
+            on_profile_select_requested=self._select_profile_by_id,
+            on_new_profile=self._on_new_profile,
+            on_rename_profile=self._on_rename_profile,
+            on_duplicate_profile=self._on_duplicate_profile,
+            on_return_to_automation=self._on_return_to_automation,
+            get_desired_rarity_id=self._get_desired_rarity_id,
+            recognition_service=self._recognition_service,
+        )
+        self._guided_view.grid(row=1, column=0, sticky="nsew")
+
+        self._advanced_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self._advanced_frame.grid(row=1, column=0, sticky="nsew")
+        self._advanced_frame.grid_columnconfigure(1, weight=3)
+        self._advanced_frame.grid_columnconfigure(2, weight=2)
+        self._advanced_frame.grid_rowconfigure(1, weight=1)
+        self._advanced_frame.grid_remove()
 
         # Compact Top Bar (never clips horizontally)
         top = ctk.CTkFrame(
-            self,
+            self._advanced_frame,
             fg_color=t.surface,
             corner_radius=t.radius_sm,
             border_width=1,
@@ -134,15 +214,13 @@ class CalibrationPanel(ctk.CTkFrame):
         ctk.CTkLabel(top, text="Perfil:", font=(t.font_family, t.font_size_body, "bold")).pack(
             side="left", padx=(4, 4), pady=t.pad_xs
         )
-        self._profile_menu = ctk.CTkOptionMenu(
+        self._profile_menu = StyledDropdown(
             top,
+            tokens=t,
             variable=self._profile_var,
             values=["Nenhum perfil"],
             command=self._on_profile_selected,
             width=185,
-            fg_color=t.bg_secondary,
-            button_color=t.surface_elevated,
-            dynamic_resizing=False,
         )
         self._profile_menu.pack(side="left", padx=(0, 4), pady=t.pad_xs)
 
@@ -150,8 +228,9 @@ class CalibrationPanel(ctk.CTkFrame):
             top, "Novo", t, command=self._on_new_profile, variant="primary", width=64
         ).pack(side="left", padx=2, pady=t.pad_xs)
 
-        self._profile_actions_menu = ctk.CTkOptionMenu(
+        self._profile_actions_menu = StyledDropdown(
             top,
+            tokens=t,
             variable=self._profile_action_var,
             values=[
                 "Renomear",
@@ -163,9 +242,6 @@ class CalibrationPanel(ctk.CTkFrame):
             ],
             command=self._on_profile_action_selected,
             width=145,
-            fg_color=t.surface_elevated,
-            button_color=t.border,
-            dynamic_resizing=False,
         )
         self._profile_actions_menu.pack(side="left", padx=2, pady=t.pad_xs)
 
@@ -196,7 +272,7 @@ class CalibrationPanel(ctk.CTkFrame):
 
         # Left Panel: Collapsible Semantic Catalog
         self._left_panel = ctk.CTkFrame(
-            self,
+            self._advanced_frame,
             fg_color=t.surface,
             corner_radius=t.radius_sm,
             border_width=1,
@@ -212,12 +288,12 @@ class CalibrationPanel(ctk.CTkFrame):
             font=(t.font_family, t.font_size_section, "bold"),
         ).grid(row=0, column=0, sticky="w", padx=t.pad_sm, pady=(t.pad_sm, t.pad_xs))
 
-        ctk.CTkOptionMenu(
+        StyledDropdown(
             self._left_panel,
+            tokens=t,
             variable=self._context_var,
             values=["Todos", "Forja", "Raridades", "Equipamento", "Estados"],
             command=lambda _v: self._refresh_element_list(),
-            fg_color=t.bg_secondary,
         ).grid(row=1, column=0, sticky="ew", padx=t.pad_sm, pady=2)
 
         search_entry = ctk.CTkEntry(
@@ -230,13 +306,12 @@ class CalibrationPanel(ctk.CTkFrame):
         search_entry.grid(row=2, column=0, sticky="ew", padx=t.pad_sm, pady=2)
         search_entry.bind("<KeyRelease>", lambda _e: self._refresh_element_list())
 
-        self._element_menu = ctk.CTkOptionMenu(
+        self._element_menu = StyledDropdown(
             self._left_panel,
+            tokens=t,
             variable=self._element_var,
             values=["Selecione um elemento"],
             command=self._on_element_selected,
-            fg_color=t.bg_secondary,
-            dynamic_resizing=False,
         )
         self._element_menu.grid(row=3, column=0, sticky="ew", padx=t.pad_sm, pady=t.pad_xs)
 
@@ -275,10 +350,18 @@ class CalibrationPanel(ctk.CTkFrame):
                 tokens=t,
                 command=self._on_return_to_automation,
                 width=180,
-            ).grid(row=7, column=0, sticky="ew", padx=t.pad_sm, pady=(0, t.pad_sm))
+            ).grid(row=7, column=0, sticky="ew", padx=t.pad_sm, pady=(0, t.pad_xs))
+
+        ActionButton(
+            self._left_panel,
+            text="Sugerir regiões",
+            tokens=t,
+            command=self._on_suggest_regions,
+            width=180,
+        ).grid(row=8, column=0, sticky="ew", padx=t.pad_sm, pady=(0, t.pad_sm))
 
         # Center: Expandable Canvas + Compact Toolbars
-        center = ctk.CTkFrame(self, fg_color="transparent")
+        center = ctk.CTkFrame(self._advanced_frame, fg_color="transparent")
         center.grid(row=1, column=1, sticky="nsew", padx=t.pad_xs)
         center.grid_rowconfigure(2, weight=1)
         center.grid_columnconfigure(0, weight=1)
@@ -354,7 +437,7 @@ class CalibrationPanel(ctk.CTkFrame):
 
         # Right Panel: Scrollable Inspector + Pinned Bottom Action Bar (NEVER cut off!)
         right_outer = ctk.CTkFrame(
-            self,
+            self._advanced_frame,
             fg_color=t.surface,
             corner_radius=t.radius_sm,
             border_width=1,
@@ -446,11 +529,11 @@ class CalibrationPanel(ctk.CTkFrame):
         )
         self._crop_preview_tk.grid(row=0, column=0, sticky="nsew", padx=4, pady=4)
 
-        ctk.CTkOptionMenu(
+        StyledDropdown(
             sc,
+            tokens=t,
             variable=self._polarity_var,
             values=list(POLARITY_LABELS_PT_BR.values()),
-            fg_color=t.bg_secondary,
         ).grid(row=7, column=0, sticky="ew", padx=t.pad_sm, pady=2)
 
         ctk.CTkEntry(
@@ -467,13 +550,12 @@ class CalibrationPanel(ctk.CTkFrame):
             font=(t.font_family, t.font_size_section, "bold"),
         ).grid(row=9, column=0, sticky="w", padx=t.pad_sm, pady=(t.pad_sm, 2))
 
-        self._ref_menu = ctk.CTkOptionMenu(
+        self._ref_menu = StyledDropdown(
             sc,
+            tokens=t,
             variable=self._ref_var,
             values=["Nenhuma amostra salva"],
             command=self._on_reference_selected,
-            fg_color=t.bg_secondary,
-            dynamic_resizing=False,
         )
         self._ref_menu.grid(row=10, column=0, sticky="ew", padx=t.pad_sm, pady=2)
 
@@ -572,13 +654,46 @@ class CalibrationPanel(ctk.CTkFrame):
 
         # Bottom status bar
         self._bottom_label = ctk.CTkLabel(
-            self,
+            self._advanced_frame,
             text="Estado: Sem perfil | Imagem: Nenhuma | Calibração: 0 referências",
             font=(t.font_family, t.font_size_small),
             text_color=t.text_secondary,
             anchor="w",
         )
         self._bottom_label.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(t.pad_xs, 0))
+
+    def set_calibration_mode(self, mode: str) -> None:
+        self._calibration_mode = "advanced" if mode == "advanced" else "guided"
+        if self._calibration_mode == "guided":
+            self._advanced_frame.grid_remove()
+            self._guided_view.grid()
+            self._btn_mode_guided.configure(variant="primary")
+            self._btn_mode_advanced.configure(variant="secondary")
+            self._guided_view.sync_profiles(
+                self._cached_profiles,
+                self._ctrl.active_profile,
+                select_element=(self._calibration_mode == "guided"),
+            )
+            self._guided_view.sync_image(self._ctrl.active_image_bgr)
+        else:
+            self._guided_view.grid_remove()
+            self._advanced_frame.grid()
+            self._btn_mode_guided.configure(variant="secondary")
+            self._btn_mode_advanced.configure(variant="primary")
+
+    def open_guided_step_for_element(self, element_id: str) -> None:
+        self.set_calibration_mode("guided")
+        self._guided_view.jump_to_element(element_id)
+
+    def _select_profile_by_id(self, profile_id: str) -> None:
+        if callable(self._is_automation_running) and self._is_automation_running():
+            self._toast("Não é possível trocar de perfil com a automação em execução.", "warning")
+            return
+        for lbl, p in self._profile_map.items():
+            if p.profile_id == profile_id:
+                self._profile_var.set(lbl)
+                self._on_profile_selected(lbl)
+                return
 
     def _toggle_catalog(self) -> None:
         self._catalog_collapsed = not self._catalog_collapsed
@@ -796,6 +911,10 @@ class CalibrationPanel(ctk.CTkFrame):
             self._toast(f"Falha ao importar perfil: {exc}", "error")
 
     def _on_profile_selected(self, label: str) -> None:
+        if callable(self._is_automation_running) and self._is_automation_running():
+            self._profile_var.set(self._last_profile_label)
+            self._toast("Não é possível trocar de perfil com a automação em execução.", "warning")
+            return
         prof = self._profile_map.get(label)
         if prof is None:
             return
@@ -807,6 +926,7 @@ class CalibrationPanel(ctk.CTkFrame):
         self._ctrl.set_active_profile(prof, win)
 
     def _refresh_element_list(self) -> None:
+        prev_eid = self._ctrl.selected_element_id or self._element_map.get(self._element_var.get())
         elems = self._ctrl.service.catalog.filter_elements(
             query=self._search_var.get(),
             context=self._context_var.get(),
@@ -825,13 +945,24 @@ class CalibrationPanel(ctk.CTkFrame):
                 if cnt > 0
                 else (" [ROI]" if (prof and e.element_id in prof.elements) else "")
             )
-            lbl = f"{e.element_id} — {e.display_name_pt}{badge}"
+            lbl = (
+                f"{e.element_id} — {e.display_name_pt}{badge}"
+                if self._show_technical_ids
+                else f"{e.display_name_pt}{badge}"
+            )
             self._element_map[lbl] = e.element_id
             opts.append(lbl)
         if not opts:
             opts = ["Nenhum elemento encontrado"]
         self._element_menu.configure(values=opts)
-        if self._element_var.get() not in self._element_map:
+        matched_lbl = (
+            next((lbl for lbl, eid in self._element_map.items() if eid == prev_eid), None)
+            if prev_eid
+            else None
+        )
+        if matched_lbl is not None:
+            self._element_var.set(matched_lbl)
+        elif self._element_var.get() not in self._element_map:
             self._element_var.set(opts[0])
             self._on_element_selected(opts[0])
 
@@ -922,6 +1053,67 @@ class CalibrationPanel(ctk.CTkFrame):
         if callable(self._notify_toast):
             self._notify_toast(
                 f"Próximo passo ({step.feature_name}): {step.display_name_pt}", "info"
+            )
+
+    def _on_suggest_regions(self) -> None:
+        img = self._ctrl.active_image_bgr
+        if img is None:
+            if callable(self._notify_toast):
+                self._notify_toast("Carregue uma captura antes de sugerir regiões.", "warning")
+            return
+        suggester = SmartCalibrationSuggester()
+        all_sugs = []
+        for ctx_name in (
+            "Menu Auto",
+            "Lista de raridades",
+            "Lista de martelos",
+            "Comparação de equipamentos",
+        ):
+            all_sugs.extend(suggester.suggest_for_context(img, ctx_name))
+        if not all_sugs:
+            if callable(self._notify_toast):
+                self._notify_toast("Nenhuma região candidata sugerida nesta captura.", "info")
+            return
+        first = all_sugs[0]
+        self._context_var.set("Todos")
+        self._search_var.set("")
+        self._refresh_element_list()
+        target_lbl = next(
+            (lbl for lbl, eid in self._element_map.items() if eid == first.element_id),
+            None,
+        )
+        if target_lbl is not None:
+            self._element_var.set(target_lbl)
+            self._on_element_selected(target_lbl)
+        from isekai_bot.vision.calibration.models import RegionOfInterest
+
+        roi = RegionOfInterest(
+            roi_id=f"sug_{first.element_id}",
+            element_id=first.element_id,
+            profile_id=self._ctrl.active_profile.profile_id if self._ctrl.active_profile else "",
+            x=first.x,
+            y=first.y,
+            width=first.width,
+            height=first.height,
+            normalized_x=first.x / max(1, img.shape[1]),
+            normalized_y=first.y / max(1, img.shape[0]),
+            normalized_width=first.width / max(1, img.shape[1]),
+            normalized_height=first.height / max(1, img.shape[0]),
+            reference_width=img.shape[1],
+            reference_height=img.shape[0],
+        )
+        self._canvas.set_roi(roi, notify=True)
+        self._sync_fields_and_preview(roi)
+        summary = "\n".join(
+            f"• {s.display_name_pt} ({s.context_name}): {s.x},{s.y} {s.width}x{s.height}"
+            for s in all_sugs[:8]
+        )
+        self._elem_desc_label.configure(
+            text=f"Sugestões detectadas (revise e salve manualmente):\n{summary}"
+        )
+        if callable(self._notify_toast):
+            self._notify_toast(
+                f"{len(all_sugs)} região(ões) sugerida(s); revise antes de salvar.", "info"
             )
 
     def _on_capture_new_image(self) -> None:
@@ -1109,6 +1301,7 @@ class CalibrationPanel(ctk.CTkFrame):
             self._ctrl.delete_reference(ref.reference_id)
 
     def _on_profiles_loaded(self, profiles: list[CalibrationProfile]) -> None:
+        self._cached_profiles = list(profiles)
         self._profile_map.clear()
         opts: list[str] = []
         for p in profiles:
@@ -1119,12 +1312,37 @@ class CalibrationPanel(ctk.CTkFrame):
         if not opts:
             opts = ["Nenhum perfil"]
         self._profile_menu.configure(values=opts)
+        self._guided_view.sync_profiles(
+            self._cached_profiles,
+            self._ctrl.active_profile,
+            select_element=(self._calibration_mode == "guided"),
+        )
+        if not self._initial_profile_applied and self._ctrl.active_profile is None:
+            self._initial_profile_applied = True
+            active_list = [p for p in profiles if not p.archived]
+            target: CalibrationProfile | None = None
+            if self._initial_profile_id:
+                target = next(
+                    (p for p in active_list if p.profile_id == self._initial_profile_id), None
+                )
+            if target is None and len(active_list) == 1:
+                target = active_list[0]
+            if target is not None:
+                win = self._get_connected_window() if callable(self._get_connected_window) else None
+                self._ctrl.set_active_profile(target, win)
 
     def _on_active_profile_changed(
         self,
         profile: CalibrationProfile | None,
         report: CompatibilityReport | None,
     ) -> None:
+        if callable(self._on_profile_changed_external):
+            self._on_profile_changed_external(profile)
+        self._guided_view.sync_profiles(
+            self._cached_profiles,
+            profile,
+            select_element=(self._calibration_mode == "guided"),
+        )
         if profile is None:
             self._compat_label.configure(
                 text="Compatibilidade: Desconhecido", text_color=self._tokens.text_secondary
@@ -1159,10 +1377,14 @@ class CalibrationPanel(ctk.CTkFrame):
         self._canvas.set_roi(roi, notify=False)
         self._sync_fields_and_preview(roi)
         self._update_bottom_status()
+        self._guided_view.sync_image(image_bgr)
 
     def _on_references_updated(self, references: list[ElementReference]) -> None:
+        prev_ref = self._ref_map.get(self._ref_var.get())
+        prev_ref_id = prev_ref.reference_id if prev_ref is not None else None
         self._ref_map.clear()
         opts: list[str] = []
+        matched_lbl: str | None = None
         for ref in references:
             pol_pt = POLARITY_LABELS_PT_BR.get(ref.polarity, ref.polarity.value)
             rev = " [Revisar]" if ref.needs_review else ""
@@ -1170,11 +1392,14 @@ class CalibrationPanel(ctk.CTkFrame):
             lbl = f"{ref.friendly_name} ({ref.width}x{ref.height}, {pol_pt}){rev}{dis}"
             self._ref_map[lbl] = ref
             opts.append(lbl)
+            if prev_ref_id is not None and ref.reference_id == prev_ref_id:
+                matched_lbl = lbl
         if not opts:
             opts = ["Nenhuma amostra salva"]
         self._ref_menu.configure(values=opts)
-        self._ref_var.set(opts[0])
-        self._on_reference_selected(opts[0])
+        target_lbl = matched_lbl if matched_lbl is not None else opts[0]
+        self._ref_var.set(target_lbl)
+        self._on_reference_selected(target_lbl)
         self._refresh_element_list()
 
     def _on_state_changed(self, _state: CalibrationState, _msg: str) -> None:

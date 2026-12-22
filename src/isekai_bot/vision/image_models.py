@@ -43,6 +43,7 @@ class CaptureResult:
     image_bgr: np.ndarray | None
     warning_message: str | None = None
     error_message: str | None = None
+    capture_backend: str = "MSS"
 
     @property
     def is_success(self) -> bool:
